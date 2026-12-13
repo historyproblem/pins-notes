@@ -1,0 +1,89 @@
+// !$*UTF8*$!
+{
+  archiveVersion = 1;
+  classes = {};
+  objectVersion = 77;
+  objects = {
+    110000000000000000000001 = {
+      isa = PBXProject;
+      attributes = { LastSwiftUpdateCheck = 1630; LastUpgradeCheck = 1630; };
+      buildConfigurationList = 110000000000000000000002;
+      developmentRegion = ru;
+      knownRegions = (ru, Base);
+      mainGroup = 110000000000000000000003;
+      preferredProjectObjectVersion = 77;
+      productRefGroup = 110000000000000000000004;
+      projectDirPath = "";
+      projectRoot = "";
+      targets = (110000000000000000000005);
+    };
+    110000000000000000000003 = {isa = PBXGroup; children = (110000000000000000000006, 110000000000000000000004); sourceTree = "<group>";};
+    110000000000000000000004 = {isa = PBXGroup; children = (110000000000000000000007); name = Products; sourceTree = "<group>";};
+    110000000000000000000006 = {isa = PBXFileSystemSynchronizedRootGroup; path = Pins; sourceTree = "<group>";};
+    110000000000000000000007 = {isa = PBXFileReference; explicitFileType = wrapper.application; path = Pins.app; sourceTree = BUILT_PRODUCTS_DIR;};
+    110000000000000000000005 = {
+      isa = PBXNativeTarget;
+      buildConfigurationList = 110000000000000000000008;
+      buildPhases = (110000000000000000000009,11000000000000000000000A,11000000000000000000000B);
+      buildRules = ();
+      dependencies = ();
+      fileSystemSynchronizedGroups = (110000000000000000000006);
+      name = Pins;
+      productName = Pins;
+      productReference = 110000000000000000000007;
+      productType = "com.apple.product-type.application";
+    };
+    110000000000000000000009 = {isa = PBXSourcesBuildPhase; files = ();};
+    11000000000000000000000A = {isa = PBXFrameworksBuildPhase; files = ();};
+    11000000000000000000000B = {isa = PBXResourcesBuildPhase; files = ();};
+    110000000000000000000002 = {isa = XCConfigurationList; buildConfigurations = (11000000000000000000000C,11000000000000000000000D); defaultConfigurationName = Release;};
+    110000000000000000000008 = {isa = XCConfigurationList; buildConfigurations = (11000000000000000000000E,11000000000000000000000F); defaultConfigurationName = Release;};
+    11000000000000000000000C = {isa = XCBuildConfiguration; buildSettings = {SWIFT_OPTIMIZATION_LEVEL = "-Onone"; ENABLE_TESTABILITY = YES; SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;}; name = Debug;};
+    11000000000000000000000D = {isa = XCBuildConfiguration; buildSettings = {SWIFT_COMPILATION_MODE = wholemodule;}; name = Release;};
+    11000000000000000000000E = {
+      isa = XCBuildConfiguration;
+      buildSettings = {
+        CODE_SIGN_STYLE = Automatic;
+        ALWAYS_SEARCH_USER_PATHS = NO;
+        CURRENT_PROJECT_VERSION = 1;
+        MARKETING_VERSION = 0.1;
+        GENERATE_INFOPLIST_FILE = YES;
+        INFOPLIST_KEY_CFBundleDisplayName = Pins;
+        INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+        MACOSX_DEPLOYMENT_TARGET = 14.0;
+        IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+        PRODUCT_BUNDLE_IDENTIFIER = com.historyproblem.pinsnotes;
+        PRODUCT_NAME = Pins;
+        SDKROOT = auto;
+        SUPPORTED_PLATFORMS = "macosx iphoneos iphonesimulator";
+        SWIFT_VERSION = 5.0;
+        TARGETED_DEVICE_FAMILY = 1;
+      };
+      name = Debug;
+    };
+    11000000000000000000000F = {
+      isa = XCBuildConfiguration;
+      buildSettings = {
+        CODE_SIGN_STYLE = Automatic;
+        ALWAYS_SEARCH_USER_PATHS = NO;
+        CURRENT_PROJECT_VERSION = 1;
+        MARKETING_VERSION = 0.1;
+        GENERATE_INFOPLIST_FILE = YES;
+        INFOPLIST_KEY_CFBundleDisplayName = Pins;
+        INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+        MACOSX_DEPLOYMENT_TARGET = 14.0;
+        IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+        PRODUCT_BUNDLE_IDENTIFIER = com.historyproblem.pinsnotes;
+        PRODUCT_NAME = Pins;
+        SDKROOT = auto;
+        SUPPORTED_PLATFORMS = "macosx iphoneos iphonesimulator";
+        SWIFT_VERSION = 5.0;
+        TARGETED_DEVICE_FAMILY = 1;
+      };
+      name = Release;
+    };
+  };
+  rootObject = 110000000000000000000001;
+}
