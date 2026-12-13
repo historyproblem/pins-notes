@@ -1,7 +1,7 @@
 import Foundation
 
 enum SectionID: Hashable {
-    case inbox, today, plans, calendar, habits, project(UUID), archive, trash
+    case inbox, today, plans, calendar, habits, project(UUID), unassigned, someday, archive, trash, notes
 
     static let primary: [SectionID] = [.inbox, .today, .plans, .calendar, .habits]
 
@@ -13,7 +13,10 @@ enum SectionID: Hashable {
         case .calendar: "Календарь"
         case .habits: "Привычки"
         case .project: "Проект"
-        case .archive: "Выполненные"
+        case .unassigned: "Без проекта"
+        case .someday: "Когда-нибудь"
+        case .notes: "Заметки"
+        case .archive: "Архив"
         case .trash: "Корзина"
         }
     }
@@ -26,6 +29,9 @@ enum SectionID: Hashable {
         case .calendar: "calendar.day.timeline.left"
         case .habits: "target"
         case .project: "circle"
+        case .unassigned: "shuffle"
+        case .someday: "rainbow"
+        case .notes: "book"
         case .archive: "clock.arrow.circlepath"
         case .trash: "trash"
         }
@@ -67,6 +73,10 @@ struct Entry: Identifiable, Codable, Equatable {
     var day: Day?
     var done = false
     var deleted = false
+    // Older files only have a date. A missing flag means normal scheduling.
+    var someday: Bool?
+
+    var deferred: Bool { day == nil && someday == true }
 }
 
 struct Project: Identifiable, Codable {
@@ -102,7 +112,10 @@ struct Planner: Codable {
             if section == .archive { return item.done }
             if item.done && !showDone { return false }
             switch section {
-            case .inbox: return item.project == nil && item.day == nil
+            case .inbox: return item.project == nil && item.day == nil && !item.deferred
+            case .unassigned: return item.project == nil && (item.day != nil || item.deferred)
+            case .someday: return item.deferred
+            case .notes: return !item.note.isEmpty
             case .today: return item.day == today
             case .plans: return item.day != nil
             case .calendar: return item.day == selected

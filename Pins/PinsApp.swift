@@ -2,11 +2,12 @@ import SwiftUI
 
 @main
 struct PinsApp: App {
-    @State private var board = Board()
+    @State private var library = Library()
+    @FocusedValue(\.currentBoard) private var activeBoard
 
     var body: some Scene {
-        WindowGroup {
-            Home(board: board)
+        WindowGroup(id: "planner") {
+            PlannerWindow(library: library)
                 .environment(\.locale, Locale(identifier: "ru_RU"))
                 .preferredColorScheme(.dark)
                 .tint(Palette.accent)
@@ -15,25 +16,60 @@ struct PinsApp: App {
                 #endif
         }
         #if os(macOS)
-        .defaultSize(width: 1270, height: 775)
+        .defaultSize(width: 1366, height: 768)
         .windowStyle(.hiddenTitleBar)
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button("Новая задача") { board.compose() }.keyboardShortcut("n")
-                    .disabled(board.modal != nil || board.blocked)
+                Button("Новая задача") { activeBoard?.compose() }.keyboardShortcut("n")
+                    .disabled(activeBoard == nil || activeBoard?.modal != nil || library.blocked)
+                Button("Новый проект") { activeBoard?.modal = .project }.keyboardShortcut("n", modifiers: [.command, .shift])
+                    .disabled(activeBoard == nil || activeBoard?.modal != nil || library.blocked)
             }
         }
         #endif
     }
 }
 
+private struct BoardFocus: FocusedValueKey {
+    typealias Value = Board
+}
+
+private extension FocusedValues {
+    var currentBoard: Board? {
+        get { self[BoardFocus.self] }
+        set { self[BoardFocus.self] = newValue }
+    }
+}
+
+private struct PlannerWindow: View {
+    @State private var board: Board
+
+    init(library: Library) {
+        _board = State(initialValue: Board(library: library))
+    }
+
+    var body: some View {
+        Home(board: board).focusedSceneValue(\.currentBoard, board)
+    }
+}
+
 enum Palette {
-    static let canvas = Color(red: 0.038, green: 0.061, blue: 0.122)
-    static let sidebar = Color(red: 0.062, green: 0.093, blue: 0.164)
-    static let field = Color(red: 0.091, green: 0.128, blue: 0.211)
-    static let accent = Color(red: 0.35, green: 0.68, blue: 1)
-    static let muted = Color(red: 0.62, green: 0.67, blue: 0.76)
+    static let canvas = Color(rgb: 0x080D20)
+    static let sidebar = Color(rgb: 0x0C1326)
+    static let field = Color(rgb: 0x141C33)
+    static let selected = Color(rgb: 0x132748)
+    static let action = Color(rgb: 0x111D35)
+    static let accent = Color(rgb: 0x4999E3)
+    static let muted = Color(rgb: 0x989EB0)
+    static let divider = Color(rgb: 0x252B40)
     static let projects: [Color] = [.indigo, .pink, .orange, .teal, .purple, .blue]
+}
+
+extension Color {
+    init(rgb: Int) {
+        self.init(.displayP3, red: Double(rgb >> 16) / 255, green: Double((rgb >> 8) & 255) / 255,
+                  blue: Double(rgb & 255) / 255)
+    }
 }
 
 enum Panel: String, Identifiable {
@@ -42,7 +78,7 @@ enum Panel: String, Identifiable {
 }
 
 @Observable
-final class Board {
+final class Library {
     private let url: URL
     private(set) var blocked = false
     var issue: String?
@@ -53,6 +89,27 @@ final class Board {
             catch { issue = "Не удалось сохранить изменения. " + error.localizedDescription }
         }
     }
+    init() {
+        url = URL.applicationSupportDirectory.appending(path: "com.historyproblem.pinsnotes/planner.json")
+        do { data = try Planner.load(from: url) }
+        catch {
+            data = Planner()
+            blocked = true
+            issue = "Не удалось открыть данные. Запись заблокирована для защиты файла. " + error.localizedDescription
+        }
+    }
+
+}
+
+@Observable
+final class Board {
+    let library: Library
+    var data: Planner {
+        get { library.data }
+        set { library.data = newValue }
+    }
+    init(library: Library) { self.library = library }
+
     var section = SectionID.today
     var selected: UUID?
     var query = ""
@@ -66,15 +123,11 @@ final class Board {
     var draft = Entry(title: "")
     var timerEnd: Date?
 
-    init() {
-        url = URL.applicationSupportDirectory.appending(path: "com.historyproblem.pinsnotes/planner.json")
-        do { data = try Planner.load(from: url) }
-        catch {
-            data = Planner()
-            blocked = true
-            issue = "Не удалось открыть данные. Запись заблокирована для защиты файла. " + error.localizedDescription
-        }
-    }
+    var focusProject: UUID?
+    var extended = true
+    var kanban = false
+    var planning = false
+    var dictation = false
 
     var isSearching: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     var title: String {
@@ -97,13 +150,16 @@ final class Board {
         query = ""
         selected = nil
         section = destination
+        if case .project(let id) = destination, focusProject != nil { focusProject = id }
         modal = nil
     }
     func compose() {
+        dictation = false
         draft = Entry(title: "")
         if !isSearching {
             switch section {
-            case .today: draft.day = today
+            case .today, .unassigned: draft.day = today
+            case .someday: draft.someday = true
             case .calendar: draft.day = Day(date)
             case .plans: draft.day = today
             case .project(let id): draft.project = id
@@ -119,6 +175,7 @@ final class Board {
         modal = .task
         #else
         showDetail = true
+        planning = false
         #endif
     }
     func commit() {
@@ -128,6 +185,7 @@ final class Board {
         modal = nil
         if !visible.contains(where: { $0.id == draft.id }) {
             if draft.done { go(.archive) }
+            else if draft.deferred { go(.someday) }
             else if let project = draft.project { go(.project(project)) }
             else if let day = draft.day { date = day.date; go(day == today ? .today : .calendar) }
             else { go(.inbox) }
@@ -142,48 +200,36 @@ struct Home: View {
     @FocusState private var searching: Bool
 
     var body: some View {
-        HStack(spacing: 0) {
+        Group {
             #if os(macOS)
-            if board.showSidebar { Sidebar(board: board).frame(width: 234) }
-            #endif
+            Desktop(board: board).ignoresSafeArea(.container, edges: .top)
+            #else
             VStack(spacing: 0) {
                 toolbar
                 Divider()
-                HStack(spacing: 0) {
-                    Workspace(board: board)
-                    #if os(macOS)
-                    if board.showDetail && (board.section != .habits || board.isSearching) {
-                        Divider()
-                        Inspector(board: board).frame(minWidth: 280, idealWidth: 330, maxWidth: 350)
-                    }
-                    #endif
-                }
+                Workspace(board: board)
             }
+            #endif
         }
         .foregroundStyle(.white)
         .background(Palette.canvas.ignoresSafeArea())
-        .disabled(board.blocked)
+        .disabled(board.library.blocked)
         .sheet(item: $board.modal) { panel in
             PanelView(board: board, panel: panel)
                 .presentationBackground(Palette.sidebar)
         }
-        .alert("Хранилище Pins", isPresented: Binding(get: { board.issue != nil }, set: { if !$0 { board.issue = nil } })) {
-            Button("Закрыть") { board.issue = nil }
-        } message: { Text(board.issue ?? "") }
+        .alert("Хранилище Pins", isPresented: Binding(get: { board.library.issue != nil }, set: { if !$0 { board.library.issue = nil } })) {
+            Button("Закрыть") { board.library.issue = nil }
+        } message: { Text(board.library.issue ?? "") }
         .onChange(of: phase) { _, _ in board.today = Day(.now) }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in board.today = Day(.now) }
         .onChange(of: board.query) { _, _ in board.selected = nil }
     }
 
+    #if os(iOS)
     private var toolbar: some View {
         HStack(spacing: 14) {
-            #if os(iOS)
             icon("sidebar.left", "Разделы") { board.modal = .menu }
-            #else
-            if !board.showSidebar { icon("sidebar.left", "Разделы") { board.showSidebar = true } }
-            Spacer()
-            icon("plus", "Новая задача (⌘N)") { board.compose() }
-            #endif
             HStack(spacing: 7) {
                 Image(systemName: "magnifyingglass")
                 TextField("Поиск", text: $board.query)
@@ -195,27 +241,19 @@ struct Home: View {
             }
             .padding(.horizontal, 9).frame(maxWidth: 260, minHeight: 31)
             .background(Palette.field, in: RoundedRectangle(cornerRadius: 7))
-            #if os(macOS)
-            icon("rectangle.split.2x1", "Панель задачи") { board.showDetail.toggle() }
-            #endif
             icon("calendar", "Выбрать день") { board.modal = .calendar }
             icon("timer", "Помодоро") { board.modal = .timer }
                 .overlay(alignment: .topTrailing) { if board.timerEnd != nil { dot } }
             icon("bell", "Сводка") { board.modal = .notifications }
                 .overlay(alignment: .topTrailing) { if !board.overdue.isEmpty { dot } }
-            #if os(macOS)
-            Button("") { searching = true }.keyboardShortcut("f").frame(width: 0).opacity(0)
-            #endif
         }
         .font(.system(size: 16))
         .foregroundStyle(Palette.muted)
         .padding(.horizontal, 16)
         .frame(height: 52)
-        #if os(macOS)
-        .padding(.leading, board.showSidebar ? 0 : 80)
-        #endif
     }
     private var dot: some View { Circle().fill(.orange).frame(width: 6, height: 6) }
+    #endif
 }
 
 func icon(_ name: String, _ label: String, action: @escaping () -> Void) -> some View {
@@ -224,20 +262,16 @@ func icon(_ name: String, _ label: String, action: @escaping () -> Void) -> some
     }.buttonStyle(.plain).help(label).accessibilityLabel(label)
 }
 
+#if os(iOS)
 struct Sidebar: View {
     @Bindable var board: Board
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                #if os(macOS)
-                Spacer()
-                icon("sidebar.left", "Скрыть разделы") { board.showSidebar = false }
-                #else
                 Text("Pins").font(.title2.bold())
                 Spacer()
                 icon("xmark", "Закрыть") { board.modal = nil }
-                #endif
             }.padding(.horizontal, 17).frame(height: 52)
             ScrollView {
                 VStack(spacing: 2) {
@@ -283,3 +317,4 @@ struct Sidebar: View {
         }.buttonStyle(.plain)
     }
 }
+#endif

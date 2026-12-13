@@ -3,11 +3,17 @@ import SwiftUI
 struct Workspace: View {
     @Bindable var board: Board
 
+    #if os(macOS)
+    @Environment(\.openWindow) private var openWindow
+    #endif
     private var habits: Bool { board.section == .habits && !board.isSearching }
     private var calendar: Bool { board.section == .calendar && !board.isSearching }
 
     var body: some View {
         VStack(spacing: 0) {
+            #if os(macOS)
+            desktopTitle
+            #else
             HStack(spacing: 11) {
                 Image(systemName: board.isSearching ? "magnifyingglass" : board.section.icon)
                     .foregroundStyle(Palette.accent)
@@ -24,8 +30,11 @@ struct Workspace: View {
                 }
             }
             .font(.title3).padding(.horizontal, 20).padding(.vertical, 17)
+            #endif
             if habits {
                 HabitList(board: board)
+            } else if board.kanban && board.section == .today && !board.isSearching {
+                kanban
             } else {
                 ScrollView {
                     LazyVStack(spacing: 4) {
@@ -52,18 +61,32 @@ struct Workspace: View {
                 }
                 .overlay {
                     if board.visible.isEmpty && !calendar {
+                        #if os(macOS)
+                        GeometryReader { geometry in
+                            VStack(spacing: 10) {
+                                Text(board.isSearching ? "Ничего не найдено" : "Тут пока ничего нет")
+                                    .font(.system(size: 16, weight: .light)).tracking(0.08)
+                                if board.isSearching {
+                                    Text("Попробуйте другое название или слово из заметки")
+                                } else if board.section != .trash && board.section != .archive {
+                                    Text("Нажмите CMD+N или SPACE для создания новой задачи").tracking(-0.35)
+                                }
+                            }
+                            .font(.system(size: 12, weight: .light)).foregroundStyle(Palette.muted)
+                            .multilineTextAlignment(.center).frame(width: geometry.size.width - 24)
+                            .position(x: geometry.size.width / 2,
+                                      y: DesktopLayout.emptyListCenter(height: geometry.size.height, today: board.section == .today))
+                        }.allowsHitTesting(false)
+                        #else
                         VStack(spacing: 10) {
                             Text(emptyTitle).font(.system(size: 17, weight: .medium))
                             if board.isSearching {
                                 Text("Попробуйте другое название или слово из заметки")
                             } else if board.section != .archive && board.section != .trash {
-                                #if os(macOS)
-                                Text("Создайте задачу через ⌘N или пробел")
-                                #else
                                 Text("Нажмите «Новая задача» внизу")
-                                #endif
                             }
                         }.multilineTextAlignment(.center).padding().foregroundStyle(Palette.muted)
+                        #endif
                     }
                 }
             }
@@ -72,21 +95,95 @@ struct Workspace: View {
                     Button {
                         if habits { board.modal = .habit } else { board.compose() }
                     } label: {
+                        #if os(macOS)
+                        HStack(spacing: 7) {
+                            Image(systemName: "plus").font(.system(size: 13))
+                            Text(habits ? "Новая привычка" : "Новая задача")
+                        }
+                        .font(.system(size: 12)).tracking(-0.1).padding(.horizontal, 10).frame(height: 32)
+                        .foregroundStyle(Palette.accent)
+                        .background(Palette.action, in: RoundedRectangle(cornerRadius: 4))
+                        #else
                         Label(habits ? "Новая привычка" : "Новая задача", systemImage: "plus")
                             .font(.system(size: 15, weight: .medium)).padding(.horizontal, 15).frame(height: 41)
                             .foregroundStyle(Palette.accent)
                             .background(Palette.field, in: RoundedRectangle(cornerRadius: 9))
+                        #endif
                     }
                     .buttonStyle(.plain)
                     #if os(macOS)
                     .keyboardShortcut(.space, modifiers: [])
                     #endif
-                    #if os(macOS)
-                    Spacer()
-                    #endif
-                }.padding(16)
+                }
+                #if os(macOS)
+                .padding(8).background(Palette.sidebar.opacity(0.76), in: RoundedRectangle(cornerRadius: 8))
+                .overlay(alignment: .topLeading) {
+                    if !habits { TipMarker(.create).offset(x: -5, y: 8) }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 16)
+                .padding(.bottom, board.section == .unassigned ? 20 : 8)
+                #else
+                .padding(16)
+                #endif
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    #if os(macOS)
+    private var desktopTitle: some View {
+        HStack(spacing: 0) {
+            Button { board.showSidebar.toggle() } label: {
+                Image(systemName: board.isSearching ? "magnifyingglass" : board.section.icon)
+                    .font(.system(size: 15)).frame(width: 28, height: 28)
+            }.buttonStyle(FlatButton()).help("Боковое меню")
+            Text(board.title).font(.system(size: 20, weight: .medium)).tracking(0.76).lineLimit(1).padding(.leading, 8)
+            if board.section == .today && !board.isSearching {
+                Menu {
+                    Picker("Режим", selection: $board.kanban) {
+                        Text("Список").tag(false)
+                        Text("Канбан").tag(true)
+                    }.pickerStyle(.inline)
+                    Divider()
+                    Button("Открыть в новом окне") { openWindow(id: "planner") }
+                    Button("Новая задача") { board.compose() }
+                    Button("Новый проект") { board.modal = .project }
+                } label: {
+                    Image(systemName: "ellipsis").frame(width: 28, height: 28)
+                }.menuStyle(.button).buttonStyle(FlatButton()).menuIndicator(.hidden)
+                    .foregroundStyle(Palette.muted).padding(.leading, 8).help("Меню раздела")
+            }
+            Spacer(minLength: 0)
+            if !habits {
+                Menu {
+                    Toggle("По алфавиту", isOn: $board.byTitle)
+                    if !board.isSearching && board.section != .archive && board.section != .trash {
+                        Toggle("Показывать выполненные", isOn: $board.showDone)
+                    }
+                } label: {
+                    Image(systemName: "line.3.horizontal.decrease").font(.system(size: 16))
+                        .frame(width: 28, height: 28)
+                }.menuStyle(.button).buttonStyle(FlatButton()).menuIndicator(.hidden)
+                    .foregroundStyle(Palette.muted).help("Сортировка и вид списка")
+            }
+        }.padding(.leading, 12).padding(.trailing, 18).frame(height: 44)
+        .overlay(alignment: .topLeading) {
+            if board.section == .today && !board.isSearching { TipMarker(.today).offset(x: 11, y: 4) }
+        }
+    }
+    #endif
+
+    private var kanban: some View {
+        let entries = board.data.list(.today, today: board.today, selected: board.today, showDone: true)
+        return ScrollView([.horizontal, .vertical]) {
+            HStack(alignment: .top, spacing: 14) {
+                ForEach([false, true], id: \.self) { done in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(done ? "Выполнено" : "К выполнению").font(.headline).padding(.leading, 10)
+                        rows(entries.filter { $0.done == done })
+                    }.frame(width: 240)
+                }
+            }.padding()
+        }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     private var emptyTitle: String {
@@ -132,7 +229,7 @@ struct Workspace: View {
                 }
             }
             .padding(10)
-            .background(board.selected == entry.id ? Palette.field : .clear, in: RoundedRectangle(cornerRadius: 8))
+            .background(board.selected == entry.id ? Palette.selected : .clear)
             Divider()
         }
     }
@@ -160,7 +257,8 @@ struct HabitList: View {
                                     .accessibilityValue(checked ? "Выполнено" : "Нет отметки")
                             }
                         }
-                    }.padding(16).background(Palette.field, in: RoundedRectangle(cornerRadius: 12))
+                    }.padding(12)
+                    Divider()
                 }
             }.padding(.horizontal, 16)
         }.overlay {
@@ -176,12 +274,24 @@ struct HabitList: View {
 struct Inspector: View {
     @Bindable var board: Board
     var body: some View {
-        VStack {
+        VStack(spacing: 0) {
             HStack {
                 Spacer()
-                icon("xmark", "Скрыть панель") { board.showDetail = false }
-            }.foregroundStyle(Palette.muted).padding(16)
-            if let id = board.selected, let item = board.data.entries.first(where: { $0.id == id }) {
+                tool("xmark", "Свернуть панель задачи") {
+                    if board.planning { board.planning = false } else { board.showDetail = false }
+                }
+            }.padding(.trailing, 8).frame(height: 44)
+            if board.planning {
+                DatePicker("День", selection: $board.date, displayedComponents: .date)
+                    .datePickerStyle(.graphical).labelsHidden()
+                Text(Day(board.date).text).padding().foregroundStyle(Palette.muted)
+                ScrollView {
+                    ForEach(board.items(.calendar)) { entry in
+                        Button(entry.title) { board.open(entry) }.buttonStyle(.plain).padding(6)
+                    }
+                }
+                Button("Открыть день") { board.planning = false; board.go(.calendar) }.padding()
+            } else if let id = board.selected, let item = board.data.entries.first(where: { $0.id == id }) {
                 Editor(entry: Binding(get: {
                     board.data.entries.first { $0.id == id } ?? item
                 }, set: {
@@ -189,16 +299,17 @@ struct Inspector: View {
                 }), projects: board.data.projects)
                 .id(id).disabled(item.deleted).padding(.horizontal, 18)
             } else {
-                Spacer()
-                VStack(spacing: 10) {
-                    Text("Выберите задачу").font(.system(size: 17, weight: .medium))
-                    Text("Здесь появятся заметка, дата и проект выбранной задачи.")
-                        .frame(maxWidth: 245).multilineTextAlignment(.center)
-                }.foregroundStyle(Palette.muted).padding(.horizontal, 16)
-                Spacer()
-                Spacer()
+                GeometryReader { geometry in
+                    VStack(spacing: 10) {
+                        Text("Выберите задачу").font(.system(size: 16, weight: .light)).tracking(0.06)
+                        Text("Кликните по задаче: заметка и другие параметры появятся в этом блоке.")
+                            .font(.system(size: 12, weight: .light)).tracking(-0.33).multilineTextAlignment(.center).lineSpacing(2)
+                    }
+                    .foregroundStyle(Palette.muted)
+                    .frame(width: geometry.size.width - 64)
+                    .position(x: geometry.size.width / 2, y: geometry.size.height * 0.25 - 10)
+                }
             }
-            Spacer()
         }
     }
 }
@@ -219,7 +330,10 @@ struct Editor: View {
                 Text("Без проекта").tag(UUID?.none)
                 ForEach(projects) { Text($0.title).tag(Optional($0.id)) }
             }
-            Toggle("Указать дату", isOn: Binding(get: { entry.day != nil }, set: { entry.day = $0 ? Day(.now) : nil }))
+            Toggle("Указать дату", isOn: Binding(get: { entry.day != nil }, set: { entry.day = $0 ? Day(.now) : nil; entry.someday = nil }))
+            if entry.day == nil {
+                Toggle("Когда-нибудь", isOn: Binding(get: { entry.deferred }, set: { entry.someday = $0 }))
+            }
             if let day = entry.day {
                 DatePicker("Дата", selection: Binding(get: { day.date }, set: { entry.day = Day($0) }), displayedComponents: .date)
             }

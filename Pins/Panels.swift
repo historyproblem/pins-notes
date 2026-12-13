@@ -22,6 +22,10 @@ struct PanelView: View {
                     }
                     switch panel {
                     case .task:
+                        if board.dictation {
+                            Text("В поле названия включите системную диктовку через «Правка» → «Начать диктовку» или клавишу микрофона.")
+                                .foregroundStyle(Palette.muted)
+                        }
                         ScrollView {
                             Editor(entry: $board.draft, projects: board.data.projects)
                                 .disabled(board.draft.deleted)
@@ -63,6 +67,10 @@ struct PanelView: View {
                             board.timerEnd = board.timerEnd == nil ? Date().addingTimeInterval(1500) : nil
                         }
                     case .notifications:
+                        #if os(macOS)
+                        Text("Задачи сохраняются только на этом Mac. Синхронизация с iPhone пока не подключена.")
+                            .foregroundStyle(Palette.muted)
+                        #endif
                         Text("На сегодня • \(board.items(.today).count)")
                         Text("Просрочено • \(board.overdue.count)")
                         if !board.overdue.isEmpty {

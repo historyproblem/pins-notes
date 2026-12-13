@@ -13,9 +13,16 @@ struct PlannerChecks {
         }
         model.save(task)
         precondition(rows(.inbox) == [task] && rows(.today).isEmpty)
+        precondition(rows(.unassigned).isEmpty && rows(.someday).isEmpty)
+        task.someday = true
+        model.save(task)
+        precondition(rows(.someday) == [task] && rows(.unassigned) == [task] && rows(.inbox).isEmpty)
         task.day = today
+        model.save(task)
+        precondition(rows(.someday).isEmpty && rows(.unassigned) == [task] && rows(.notes) == [task])
         task.project = project.id
         model.save(task)
+        precondition(rows(.unassigned).isEmpty)
         precondition(model.entries.count == 1 && rows(.inbox).isEmpty)
         precondition(rows(.today) == [task] && rows(.project(project.id)) == [task])
         precondition(rows(.plans) == [task] && rows(.calendar).isEmpty)
