@@ -77,10 +77,26 @@ struct Home: View {
     @Environment(\.scenePhase) private var phase
     @FocusState private var searching: Bool
 
+    private var sheetPanel: Binding<Panel?> {
+        #if os(macOS)
+        // The task composer stays inside its parent window even when expanded.
+        Binding(get: { board.modal == .task ? nil : board.modal },
+                set: { if board.modal != .task { board.modal = $0 } })
+        #else
+        $board.modal
+        #endif
+    }
+
     var body: some View {
         Group {
             #if os(macOS)
-            Desktop(board: board).ignoresSafeArea(.container, edges: .top)
+            Desktop(board: board)
+                .disabled(board.modal == .task)
+                .accessibilityHidden(board.modal == .task)
+                .overlay {
+                    if board.modal == .task { TaskComposer(board: board) }
+                }
+                .ignoresSafeArea(.container, edges: .top)
             #else
             VStack(spacing: 0) {
                 toolbar
@@ -92,7 +108,7 @@ struct Home: View {
         .foregroundStyle(.white)
         .background(Palette.canvas.ignoresSafeArea())
         .disabled(board.library.blocked)
-        .sheet(item: $board.modal) { panel in
+        .sheet(item: sheetPanel) { panel in
             PanelView(board: board, panel: panel)
                 .presentationBackground(Palette.sidebar)
         }

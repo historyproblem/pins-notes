@@ -144,7 +144,11 @@ final class Board {
     }
     var visible: [Entry] {
         let rows = data.list(section, today: today, selected: Day(date), search: query, showDone: showDone)
-        return byTitle ? rows.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending } : rows
+        guard byTitle || rows.contains(where: { $0.pinned == true }) else { return rows }
+        return rows.sorted {
+            if ($0.pinned == true) != ($1.pinned == true) { return $0.pinned == true }
+            return byTitle && $0.title.localizedStandardCompare($1.title) == .orderedAscending
+        }
     }
     var overdue: [Entry] {
         items(.plans).filter { ($0.day ?? today) < today }
@@ -157,6 +161,7 @@ final class Board {
         modal = nil
     }
     func compose() {
+        guard modal == nil, !library.blocked else { return }
         finishInline()
         expanded = false
         dictation = false
@@ -184,10 +189,19 @@ final class Board {
         planning = false
         #endif
     }
+    func cancelTask() {
+        guard modal == .task else { return }
+        modal = nil
+        dictation = false
+        draft = Entry(title: "")
+    }
+
     func commit() {
+        guard modal == .task, !library.blocked, !draft.deleted else { return }
         draft.title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !draft.title.isEmpty else { return }
         data.save(draft)
+        dictation = false
         modal = nil
         if !visible.contains(where: { $0.id == draft.id }) {
             if draft.done { go(.archive) }

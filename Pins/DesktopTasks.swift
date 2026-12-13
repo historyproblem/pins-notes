@@ -14,13 +14,14 @@ extension Board {
     }
 }
 
-private struct TaskCheck: View {
+struct TaskCheck: View {
     var done: Bool
+    var priority: Int? = nil
     var action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            RoundedRectangle(cornerRadius: 3).strokeBorder(done ? Palette.accent : Palette.muted, lineWidth: 1.5)
+            RoundedRectangle(cornerRadius: 3).strokeBorder(done ? Palette.accent : priorityColor(priority), lineWidth: 1.5)
                 .frame(width: 17, height: 17)
                 .overlay { if done { Image(systemName: "checkmark").foregroundStyle(Palette.accent) } }
                 .frame(width: 20, height: 24).contentShape(Rectangle())
@@ -32,6 +33,7 @@ struct DesktopRow: View {
     @Bindable var board: Board
     let item: Entry
     let creating: Bool
+    var preview = false
     @FocusState private var editing: Bool
     @State private var hover = false
     private var selected: Bool { item.id == board.selected }
@@ -47,7 +49,7 @@ struct DesktopRow: View {
                     board.clearSelection()
                 }
             } else {
-                TaskCheck(done: item.done) {
+                TaskCheck(done: item.done, priority: item.priority) {
                     var updated = item
                     updated.done.toggle()
                     if creating {
@@ -61,6 +63,9 @@ struct DesktopRow: View {
             }
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 6) {
+                    if item.pinned == true {
+                        Image(systemName: "pin.fill").font(.system(size: 11)).foregroundStyle(Palette.accent)
+                    }
                     if item.day == board.today {
                         Image(systemName: "star.fill").font(.system(size: 11)).foregroundStyle(Palette.accent)
                     }
@@ -84,7 +89,9 @@ struct DesktopRow: View {
                                 return .handled
                             }
                     } else {
-                        Text(item.title).strikethrough(item.done).lineLimit(1)
+                        Text(preview && item.title.isEmpty ? "Новая задача" : item.title)
+                            .foregroundStyle(preview && item.title.isEmpty ? Palette.muted : .white)
+                            .strikethrough(item.done).lineLimit(1)
                         if !item.note.isEmpty { Image(systemName: "note.text").foregroundStyle(Palette.muted).font(.caption) }
                         Spacer(minLength: 0)
                     }
@@ -158,7 +165,7 @@ struct TaskBar: View {
     }
 }
 
-private struct ParameterLabel: View {
+struct ParameterLabel: View {
     let symbol: String
     var title = ""
     var active = false
@@ -172,38 +179,11 @@ private struct ParameterLabel: View {
     }
 }
 
-private struct ProjectButton: View {
-    let board: Board
-    @Binding var entry: Entry
-    var compact = false
-
-    var body: some View {
-        Menu {
-            Picker("Проект", selection: $entry.project) {
-                Text("Без проекта").tag(UUID?.none)
-                ForEach(board.data.projects) { Text($0.title).tag(Optional($0.id)) }
-            }.pickerStyle(.inline)
-        } label: {
-            if compact {
-                Image(systemName: "arrow.up.and.down.and.arrow.left.and.right").frame(width: 28, height: 28)
-                    .foregroundStyle(Palette.muted)
-            } else {
-                let inbox = entry.project == nil && entry.day == nil && !entry.deferred
-                ParameterLabel(symbol: inbox ? "tray" : "shuffle", title: board.location(entry),
-                               active: inbox || entry.project != nil).frame(maxWidth: 200)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }.menuStyle(.button).buttonStyle(FlatButton()).menuIndicator(.hidden).help("Перенести в проект")
-            .accessibilityLabel("Перенести в проект")
-    }
-}
-
-private struct DayButton: View {
+struct DayButton: View {
     let board: Board
     @Binding var entry: Entry
     var compact = false
     var deadline = false
-    @State private var shown = false
 
     private var day: Day? { deadline ? entry.deadline : entry.day }
     private var caption: String {
@@ -213,39 +193,38 @@ private struct DayButton: View {
     }
 
     var body: some View {
-        Button { shown = true } label: {
+        TaskPopupButton {
             if compact {
                 Image(systemName: "calendar").font(.system(size: 15)).foregroundStyle(Palette.muted).frame(width: 28, height: 28)
             } else {
                 ParameterLabel(symbol: deadline ? "flag" : "calendar", title: caption, active: day != nil)
             }
-        }
-        .buttonStyle(FlatButton()).help(deadline ? "Крайний срок" : "Дата старта")
-        .accessibilityLabel(deadline ? "Крайний срок" : "Дата старта")
-        .popover(isPresented: $shown) {
+        } popup: { shown in
             VStack {
                 DatePicker(caption, selection: Binding(get: { (day ?? board.today).date },
-                                                        set: { choose(Day($0)) }), displayedComponents: .date)
+                                                        set: { choose(Day($0), shown) }), displayedComponents: .date)
                     .datePickerStyle(.graphical).labelsHidden()
                 HStack {
-                    Button("Сегодня") { choose(board.today) }
+                    Button("Сегодня") { choose(board.today, shown) }
                     if !deadline {
-                        Button("Когда-нибудь") { entry.schedule(nil, deferred: true); shown = false }
+                        Button("Когда-нибудь") { entry.schedule(nil, deferred: true); shown.wrappedValue = false }
                     }
-                    Button("Без даты") { choose(nil) }
+                    Button("Без даты") { choose(nil, shown) }
                 }.buttonStyle(.plain).foregroundStyle(Palette.accent)
-            }.padding(12)
+            }.padding(12).onExitCommand { shown.wrappedValue = false }
         }
+        .help(deadline ? "Крайний срок" : "Дата старта")
+        .accessibilityLabel(deadline ? "Крайний срок" : "Дата старта")
     }
 
-    private func choose(_ value: Day?) {
+    private func choose(_ value: Day?, _ shown: Binding<Bool>) {
         if deadline { entry.deadline = value } else { entry.schedule(value) }
-        shown = false
+        shown.wrappedValue = false
     }
 }
 
 // Buttons keep their intrinsic width and wrap when the inspector is narrowed.
-private struct ParameterRows: Layout {
+struct ParameterRows: Layout {
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         layout(proposal.width ?? 558, subviews).size
     }
@@ -274,6 +253,7 @@ private struct ParameterRows: Layout {
 struct TaskInspector: View {
     @Bindable var board: Board
     @Binding var entry: Entry
+    @State private var popup = TaskPopupState()
     @FocusState private var noteFocused: Bool
     @FocusState private var titleFocused: Bool
     @State private var title = ""
@@ -295,7 +275,7 @@ struct TaskInspector: View {
             Color.white.opacity(0.05).frame(height: 1)
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .top, spacing: 10) {
-                    TaskCheck(done: entry.done) { entry.done.toggle() }
+                    TaskCheck(done: entry.done, priority: entry.priority) { entry.done.toggle() }
                         .disabled(entry.trimmedTitle.isEmpty)
                     TextField("Новая задача", text: $title,
                               prompt: Text("Новая задача").foregroundColor(Palette.muted))
@@ -332,7 +312,9 @@ struct TaskInspector: View {
         .background {
             Button("К заметке") { board.focusNote() }.keyboardShortcut(.return, modifiers: .shift).hidden()
         }
+        .environment(popup)
         .onExitCommand {
+            if popup.consumeEscape() { return }
             if board.expanded { board.expanded = false }
             else { board.clearSelection() }
         }
@@ -350,19 +332,7 @@ struct TaskInspector: View {
                 }
             } label: { ParameterLabel(symbol: "ellipsis") }
             .menuStyle(.button).buttonStyle(FlatButton()).menuIndicator(.hidden).help("Действия")
-            Menu {
-                Picker("Важность", selection: $entry.priority) {
-                    Text("Без приоритета").tag(Int?.none)
-                    Text("!  Низкая").tag(Optional(1))
-                    Text("!!  Средняя").tag(Optional(2))
-                    Text("!!!  Высокая").tag(Optional(3))
-                }.pickerStyle(.inline)
-            } label: {
-                ParameterLabel(symbol: "exclamationmark.circle", active: entry.priority != nil)
-            }.menuStyle(.button).buttonStyle(FlatButton()).menuIndicator(.hidden).help("Важность")
-            ProjectButton(board: board, entry: $entry)
-            DayButton(board: board, entry: $entry)
-            DayButton(board: board, entry: $entry, deadline: true)
+            TaskParameters(board: board, entry: $entry)
         }
     }
 

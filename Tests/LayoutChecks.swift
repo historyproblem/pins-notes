@@ -17,6 +17,13 @@ struct LayoutChecks {
             let center = DesktopLayout.emptyListCenter(height: listHeight, today: true)
             precondition(abs(85 + center - (height / 2 + 16)) < 1)
         }
+        for window in [CGSize(width: 1366, height: 768), CGSize(width: 1146, height: 658),
+                       CGSize(width: 910, height: 560)] {
+            let card = DesktopLayout.taskCard(in: window, expanded: false)
+            let expanded = DesktopLayout.taskCard(in: window, expanded: true)
+            precondition(card.width == 630 && card.height == 500)
+            precondition(expanded.width == window.width - 20 && expanded.height == window.height - 20)
+        }
         print("Desktop layout checks passed")
     }
 }

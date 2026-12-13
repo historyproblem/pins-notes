@@ -79,6 +79,21 @@ struct Entry: Identifiable, Codable, Equatable {
     var modifiedAt: Date?
     var priority: Int?
     var deadline: Day?
+    var pinned: Bool?
+
+    mutating func cyclePriority() {
+        switch priority {
+        case 3: priority = 2
+        case 2: priority = 1
+        case 1: priority = nil
+        default: priority = 3
+        }
+    }
+
+    mutating func moveToInbox() {
+        project = nil
+        schedule(nil)
+    }
 
     var trimmedTitle: String { title.trimmingCharacters(in: .whitespacesAndNewlines) }
 

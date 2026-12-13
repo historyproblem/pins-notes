@@ -74,6 +74,60 @@ struct BoardChecks {
         precondition(board.modal == .task && board.draft.day == board.today)
         let restored = try Planner.load(from: url)
         precondition(restored.entries == board.data.entries && restored.entries.count == 3)
+        board.cancelTask()
+        board.kanban = false
+        board.compose()
+        precondition(board.draft.day == board.today)
+        let draftID = board.draft.id
+        board.draft.title = "  Прочитать главу  "
+        board.draft.note = "Со страницы 15"
+        board.draft.deadline = task.deadline
+        for level: Int? in [3, 2, 1, nil, 3] {
+            board.draft.cyclePriority()
+            precondition(board.draft.priority == level)
+        }
+        board.compose()
+        board.createInList()
+        precondition(board.draft.id == draftID && board.inline == nil)
+        board.cancelTask()
+        board.commit()
+        precondition(board.data.entries == restored.entries && board.modal == nil)
+
+        let project = Project(title: "Чтение", color: 1)
+        board.data.projects.append(project)
+        board.go(.project(project.id))
+        board.compose()
+        precondition(board.draft.project == project.id && board.draft.day == nil)
+        board.draft.title = "   "
+        board.commit()
+        precondition(board.modal == .task && board.data.entries == restored.entries)
+        board.draft.title = "  Прочитать главу  "
+        board.draft.note = "Со страницы 15"
+        board.draft.pinned = true
+        board.draft.cyclePriority()
+        board.draft.deadline = task.deadline
+        board.draft.schedule(board.today)
+        let pinnedID = board.draft.id
+        board.commit()
+        board.commit()
+        precondition(board.data.entries.count == 4 && board.selected == pinnedID)
+        precondition(board.current?.note == "Со страницы 15" && board.current?.title == "Прочитать главу")
+        board.go(.today)
+        board.compose()
+        board.draft.title = "Абонемент"
+        board.commit()
+        board.byTitle = true
+        precondition(board.visible.first?.id == pinnedID)
+        let file = try Planner.load(from: url)
+        let pinned = file.entries.first { $0.id == pinnedID }!
+        precondition(pinned.priority == 3 && pinned.pinned == true && pinned.project == project.id)
+        precondition(pinned.deadline == task.deadline && pinned.day == board.today)
+        board.compose()
+        board.draft.project = project.id
+        board.draft.moveToInbox()
+        precondition(board.draft.project == nil && board.draft.day == nil && !board.draft.deferred)
+        board.cancelTask()
+        precondition(board.data.entries == file.entries)
         print("Board checks passed")
     }
 }

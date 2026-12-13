@@ -7,6 +7,17 @@ struct Workspace: View {
     @Environment(\.openWindow) private var openWindow
     #endif
     private var habits: Bool { board.section == .habits && !board.isSearching }
+    private var previewTask: Bool {
+        #if os(macOS)
+        guard board.modal == .task, !board.isSearching else { return false }
+        switch board.section {
+        case .today, .inbox, .project: return true
+        default: return false
+        }
+        #else
+        return false
+        #endif
+    }
     private var calendar: Bool { board.section == .calendar && !board.isSearching }
 
     var body: some View {
@@ -41,6 +52,9 @@ struct Workspace: View {
                         ScrollView {
                             LazyVStack(spacing: 0) {
                                 #if os(macOS)
+                                if previewTask {
+                                    DesktopRow(board: board, item: board.draft, creating: false, preview: true)
+                                }
                                 if let item = board.inline {
                                     DesktopRow(board: board, item: item, creating: true)
                                         .id("draft-" + item.id.uuidString)
@@ -81,7 +95,7 @@ struct Workspace: View {
                         if let id { scroll.scrollTo("draft-" + id.uuidString, anchor: .top) }
                     }
                     .overlay {
-                        if board.inline == nil && board.visible.isEmpty && !calendar {
+                        if !previewTask && board.inline == nil && board.visible.isEmpty && !calendar {
                             #if os(macOS)
                             GeometryReader { geometry in
                                 VStack(spacing: 10) {
