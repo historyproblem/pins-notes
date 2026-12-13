@@ -80,6 +80,12 @@ struct Entry: Identifiable, Codable, Equatable {
     var priority: Int?
     var deadline: Day?
     var pinned: Bool?
+    var noteBlocks: [NoteBlock]?
+    var checklist: [CheckItem]?
+    var parent: UUID?
+    var time: TaskTime?
+    var recurrence: Recurrence?
+    var successor: UUID?
 
     mutating func cyclePriority() {
         switch priority {
@@ -98,6 +104,14 @@ struct Entry: Identifiable, Codable, Equatable {
     var trimmedTitle: String { title.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     mutating func schedule(_ date: Day?, deferred: Bool = false) {
+        if date == nil {
+            time = nil
+            recurrence = nil
+        } else if let date, var rule = recurrence, day != date {
+            rule.anchor = date
+            if rule.frequency == .weekly && rule.weekdays.count <= 1 { rule.weekdays = [date.weekday] }
+            recurrence = rule
+        }
         day = date
         someday = date == nil && deferred ? true : nil
     }
@@ -131,7 +145,7 @@ struct Planner: Codable {
         return entries.filter { item in
             if !query.isEmpty {
                 let project = projects.first { $0.id == item.project }?.title ?? ""
-                return !item.deleted && [item.title, item.note, project].contains { $0.localizedStandardContains(query) }
+                return !item.deleted && [item.title, item.allText, project].contains { $0.localizedStandardContains(query) }
             }
             if section == .trash { return item.deleted }
             if item.deleted { return false }
@@ -141,7 +155,7 @@ struct Planner: Codable {
             case .inbox: return item.project == nil && item.day == nil && !item.deferred
             case .unassigned: return item.project == nil && (item.day != nil || item.deferred)
             case .someday: return item.deferred
-            case .notes: return !item.note.isEmpty
+            case .notes: return item.hasNote
             case .today: return item.day == today
             case .plans: return item.day != nil
             case .calendar: return item.day == selected
@@ -153,14 +167,20 @@ struct Planner: Codable {
 
     mutating func save(_ value: Entry, now: Date = .now) {
         var item = value
+        if item.day == nil { item.time = nil; item.recurrence = nil }
         item.modifiedAt = now
         if let index = entries.firstIndex(where: { $0.id == item.id }) {
             item.createdAt = entries[index].createdAt
+            if let next = entries[index].successor {
+                item.successor = next
+                item.recurrence = nil
+            }
             entries[index] = item
         } else {
             item.createdAt = now
             entries.insert(item, at: 0)
         }
+        if item.recurrence != nil { advanceSeries(now: now) }
     }
 
     static func load(from url: URL) throws -> Planner {

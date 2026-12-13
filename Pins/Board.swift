@@ -1,6 +1,11 @@
 import Foundation
 import Observation
 
+enum TaskOption: String, Identifiable {
+    case start, deadline, series
+    var id: Self { self }
+}
+
 enum Panel: String, Identifiable {
     case task, project, habit, timer, settings, notifications, menu, calendar
     var id: Self { self }
@@ -49,6 +54,64 @@ final class Board {
     private(set) var inline: Entry?
     var expanded = false
     var noteRequest = 0
+    var planDay: Day?
+    var calendarMode = CalendarMode.month
+    var pendingCheck: UUID?
+    var options: TaskOption?
+
+    var stripDays: [Day] {
+        let dates = (0..<31).map(today.adding)
+        guard let planDay, !dates.contains(planDay) else { return dates }
+        return (dates + [planDay]).sorted()
+    }
+    func choosePlan(_ day: Day?) {
+        clearSelection()
+        planDay = day
+    }
+    func jump(to day: Day) {
+        go(.calendar)
+        date = day.date
+        calendarMode = .day
+    }
+
+    func openOptions(_ option: TaskOption, for item: Entry) {
+        open(item)
+        options = option
+    }
+
+    func refreshDay(_ now: Date = .now) {
+        today = Day(now)
+        var updated = data
+        updated.advanceSeries(now: now)
+        if updated.entries.count != data.entries.count { data = updated }
+    }
+
+    func composeChild(of parent: Entry) {
+        guard modal == nil, !parent.deleted, data.entries.contains(where: { $0.id == parent.id }) else { return }
+        compose()
+        draft = Entry(title: "", project: parent.project, parent: parent.id)
+    }
+
+    func copyTask(_ entry: Entry) {
+        guard modal == nil, !entry.deleted else { return }
+        compose()
+        draft = entry.copyForNewTask()
+        draft.title += " (копия)"
+    }
+
+    func startChecklist(in item: Entry) {
+        open(item)
+        var updated = item
+        pendingCheck = updated.addCheck()
+        edit(updated)
+    }
+
+    func compose(on day: Day, minutes: Int? = nil) {
+        guard modal == nil else { return }
+        compose()
+        draft.schedule(day)
+        draft.time = minutes.map { TaskTime(start: $0) }
+    }
 
     var current: Entry? {
         guard let selected else { return nil }
@@ -89,7 +152,7 @@ final class Board {
         inline = nil
         item.title = item.trimmedTitle
         if item.title.isEmpty {
-            item.title = String(item.note.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(80))
+            item.title = String(item.allText.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(80))
         }
         if item.title.isEmpty {
             selected = nil
@@ -102,6 +165,8 @@ final class Board {
     func clearSelection() {
         finishInline()
         selected = nil
+        options = nil
+        pendingCheck = nil
         expanded = false
     }
 
@@ -130,11 +195,13 @@ final class Board {
     var extended = true
     var kanban = false
     var planning = false
+    var roomForPlanning = false
     var dictation = false
 
     var isSearching: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     var title: String {
         if isSearching { return "Поиск" }
+        if section == .plans, let planDay { return planDay.text }
         if case let .project(id) = section { return project(id)?.title ?? section.label }
         return section.label
     }
@@ -143,7 +210,11 @@ final class Board {
         data.list(section, today: today, selected: Day(date))
     }
     var visible: [Entry] {
-        let rows = data.list(section, today: today, selected: Day(date), search: query, showDone: showDone)
+        var rows = data.list(section, today: today, selected: Day(date), search: query, showDone: showDone)
+        if section == .plans && !isSearching {
+            if let planDay { rows = rows.filter { $0.day == planDay } }
+            rows.sort { ($0.time?.start ?? -1) < ($1.time?.start ?? -1) }
+        }
         guard byTitle || rows.contains(where: { $0.pinned == true }) else { return rows }
         return rows.sorted {
             if ($0.pinned == true) != ($1.pinned == true) { return $0.pinned == true }
@@ -156,6 +227,8 @@ final class Board {
     func go(_ destination: SectionID) {
         clearSelection()
         query = ""
+        planDay = nil
+        if destination == .calendar { planning = false }
         section = destination
         if case .project(let id) = destination, focusProject != nil { focusProject = id }
         modal = nil
@@ -171,7 +244,7 @@ final class Board {
             case .today, .unassigned: draft.day = today
             case .someday: draft.someday = true
             case .calendar: draft.day = Day(date)
-            case .plans: draft.day = today
+            case .plans: draft.day = planDay ?? today
             case .project(let id): draft.project = id
             default: break
             }
@@ -180,13 +253,16 @@ final class Board {
     }
     func open(_ entry: Entry) {
         finishInline()
+        pendingCheck = nil
+        options = nil
         selected = entry.id
         #if os(iOS)
         draft = entry
         modal = .task
         #else
         showDetail = true
-        planning = false
+        if section == .habits && !isSearching, let day = entry.day { jump(to: day); selected = entry.id }
+        if !roomForPlanning { planning = false }
         #endif
     }
     func cancelTask() {
@@ -203,6 +279,8 @@ final class Board {
         data.save(draft)
         dictation = false
         modal = nil
+        if section == .calendar && !isSearching, let day = draft.day { date = day.date }
+        if section == .plans && !isSearching && planDay != nil { planDay = draft.day }
         if !visible.contains(where: { $0.id == draft.id }) {
             if draft.done { go(.archive) }
             else if draft.deferred { go(.someday) }
@@ -210,6 +288,7 @@ final class Board {
             else if let day = draft.day { date = day.date; go(day == today ? .today : .calendar) }
             else { go(.inbox) }
         }
+        if !roomForPlanning { planning = false }
         selected = draft.id
     }
 }

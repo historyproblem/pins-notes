@@ -73,6 +73,18 @@ struct PanelView: View {
                         #endif
                         Text("На сегодня • \(board.items(.today).count)")
                         Text("Просрочено • \(board.overdue.count)")
+                        let reminders = LocalReminder.upcoming(board.data.entries)
+                        if !reminders.isEmpty {
+                            Text("Ближайшие напоминания").font(.headline)
+                            ForEach(reminders.prefix(4), id: \.id) { reminder in
+                                HStack {
+                                    Text(reminder.title).lineLimit(1)
+                                    Spacer()
+                                    Text(reminder.date, format: .dateTime.day().month().hour().minute())
+                                        .foregroundStyle(Palette.muted)
+                                }
+                            }
+                        }
                         if !board.overdue.isEmpty {
                             ScrollView {
                                 ForEach(board.overdue) { item in

@@ -9,7 +9,8 @@ struct TaskComposer: View {
     @State private var centered = false
     @State private var showValidation = false
     @FocusState private var field: Field?
-    private enum Field { case title, note }
+    @State private var noteRequest = 0
+    private enum Field { case title }
 
     var body: some View {
         GeometryReader { area in
@@ -50,6 +51,9 @@ struct TaskComposer: View {
     private var header: some View {
         HStack(spacing: 0) {
             ProjectButton(board: board, entry: $board.draft, header: true)
+            if let parent = board.data.parent(of: board.draft) {
+                Text("  /  " + parent.title).font(.system(size: 12)).foregroundStyle(Palette.muted).lineLimit(1)
+            }
             Spacer()
             tool(expanded ? "arrow.down.right.and.arrow.up.left" : "viewfinder",
                  expanded ? "Свернуть" : "Развернуть") { expanded.toggle() }
@@ -76,7 +80,7 @@ struct TaskComposer: View {
                         .textFieldStyle(.plain).font(.system(size: 18, weight: .medium))
                         .frame(minHeight: 24).focused($field, equals: .title)
                         .onKeyPress(keys: [.return]) { key in
-                            if key.modifiers.contains(.shift) { field = .note }
+                            if key.modifiers.contains(.shift) { noteRequest += 1 }
                             else { save() }
                             return .handled
                         }
@@ -90,16 +94,8 @@ struct TaskComposer: View {
                     }
                 }
             }.padding(.horizontal, 14).padding(.top, 11)
-            TextEditor(text: $board.draft.note)
-                .font(.system(size: 14)).scrollContentBackground(.hidden)
-                .focused($field, equals: .note).accessibilityLabel("Заметка")
-                .overlay(alignment: .topLeading) {
-                    if board.draft.note.isEmpty {
-                        Text("Напишите что-нибудь…").font(.system(size: 14))
-                            .foregroundStyle(Palette.muted).padding(.leading, 5).allowsHitTesting(false)
-                    }
-                }
-                .padding(.leading, 39).padding(.trailing, 14).padding(.top, 12).padding(.bottom, 8)
+            TaskContent(entry: $board.draft, noteRequest: noteRequest)
+                .padding(.horizontal, 44).padding(.top, 12).padding(.bottom, 8)
         }
     }
 
@@ -108,7 +104,8 @@ struct TaskComposer: View {
             HStack(alignment: .top, spacing: 6) {
                 Menu {
                     Button("К названию") { field = .title }
-                    Button("К заметке") { field = .note }
+                    Button("К заметке") { noteRequest += 1 }
+                    Button("Чек-лист") { board.draft.addCheck() }.keyboardShortcut("i")
                     Divider()
                     Button(board.draft.done ? "Вернуть в работу" : "Завершить") { board.draft.done.toggle() }
                     Button(board.draft.pinned == true ? "Открепить" : "Закрепить") {

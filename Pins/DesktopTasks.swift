@@ -37,7 +37,7 @@ struct DesktopRow: View {
     @FocusState private var editing: Bool
     @State private var hover = false
     private var selected: Bool { item.id == board.selected }
-    private var metadata: Bool { item.day != nil || item.project != nil || item.deferred }
+    private var metadata: Bool { item.day != nil || item.project != nil || item.deferred || item.deadline != nil }
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -92,19 +92,32 @@ struct DesktopRow: View {
                         Text(preview && item.title.isEmpty ? "Новая задача" : item.title)
                             .foregroundStyle(preview && item.title.isEmpty ? Palette.muted : .white)
                             .strikethrough(item.done).lineLimit(1)
-                        if !item.note.isEmpty { Image(systemName: "note.text").foregroundStyle(Palette.muted).font(.caption) }
                         Spacer(minLength: 0)
+                        HStack(spacing: 5) {
+                            if item.parent != nil { Image(systemName: "arrow.turn.down.right") }
+                            if item.hasNote { Image(systemName: "note.text") }
+                            if !item.checks.isEmpty {
+                                Image(systemName: "checklist")
+                                Text("\(item.completedChecks)/\(item.checks.count)")
+                            }
+                            if item.recurrence != nil { Image(systemName: "repeat") }
+                            if item.time?.reminder != nil { Image(systemName: "bell") }
+                        }.font(.caption).foregroundStyle(Palette.muted)
                     }
                 }.font(.system(size: 14)).frame(height: 24)
                 if metadata {
                     HStack(spacing: 6) {
                         if item.day != nil || item.deferred {
                             Text(item.day == board.today ? "Сегодня" : item.day?.text ?? "Когда-нибудь")
+                            if let time = item.time { Text(time.text).foregroundStyle(Palette.accent) }
                             Text("/")
                         }
                         Circle().fill(board.project(item.project).map { Palette.projects[$0.color] } ?? Palette.accent)
                             .frame(width: 6, height: 6)
                         Text(board.location(item))
+                        if let due = item.deadline {
+                            Label(due.shortText, systemImage: "flag").foregroundStyle(due < board.today ? Color.red : Palette.muted)
+                        }
                     }.font(.system(size: 12)).lineLimit(1).foregroundStyle(Palette.muted).frame(height: 16)
                 }
             }.frame(maxWidth: .infinity, alignment: .leading)
@@ -113,6 +126,11 @@ struct DesktopRow: View {
         .background(selected ? Palette.selected : hover ? Palette.field : .clear, in: RoundedRectangle(cornerRadius: 8))
         .contentShape(Rectangle())
         .onTapGesture { if !creating { board.open(item) } }
+        .contextMenu {
+            if !creating && !preview && !item.deleted {
+                TaskActions(board: board, item: item)
+            }
+        }
         .onHover { hover = $0 }
         .padding(.horizontal, board.kanban && board.section == .today ? 4 : 42)
     }
@@ -187,7 +205,10 @@ struct DayButton: View {
 
     private var day: Day? { deadline ? entry.deadline : entry.day }
     private var caption: String {
-        if let day { return day == board.today ? "Сегодня" : day.text }
+        if let day {
+            let value = day == board.today ? "Сегодня" : day.shortText
+            return deadline ? value : value + (entry.time.map { " " + $0.text } ?? "")
+        }
         if deadline { return "Крайний срок" }
         return entry.deferred ? "Когда-нибудь" : "Дата старта"
     }
@@ -200,26 +221,12 @@ struct DayButton: View {
                 ParameterLabel(symbol: deadline ? "flag" : "calendar", title: caption, active: day != nil)
             }
         } popup: { shown in
-            VStack {
-                DatePicker(caption, selection: Binding(get: { (day ?? board.today).date },
-                                                        set: { choose(Day($0), shown) }), displayedComponents: .date)
-                    .datePickerStyle(.graphical).labelsHidden()
-                HStack {
-                    Button("Сегодня") { choose(board.today, shown) }
-                    if !deadline {
-                        Button("Когда-нибудь") { entry.schedule(nil, deferred: true); shown.wrappedValue = false }
-                    }
-                    Button("Без даты") { choose(nil, shown) }
-                }.buttonStyle(.plain).foregroundStyle(Palette.accent)
-            }.padding(12).onExitCommand { shown.wrappedValue = false }
+            SchedulePanel(entry: $entry, option: deadline ? .deadline : .start, today: board.today) {
+                shown.wrappedValue = false
+            }
         }
         .help(deadline ? "Крайний срок" : "Дата старта")
         .accessibilityLabel(deadline ? "Крайний срок" : "Дата старта")
-    }
-
-    private func choose(_ value: Day?, _ shown: Binding<Bool>) {
-        if deadline { entry.deadline = value } else { entry.schedule(value) }
-        shown.wrappedValue = false
     }
 }
 
@@ -254,13 +261,19 @@ struct TaskInspector: View {
     @Bindable var board: Board
     @Binding var entry: Entry
     @State private var popup = TaskPopupState()
-    @FocusState private var noteFocused: Bool
     @FocusState private var titleFocused: Bool
     @State private var title = ""
 
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
+                if let parent = board.data.parent(of: entry) {
+                    Button { board.open(parent) } label: {
+                        Label(parent.title, systemImage: "arrow.turn.up.left").lineLimit(1)
+                            .font(.system(size: 12)).foregroundStyle(Palette.accent)
+                    }.buttonStyle(.plain).help("К родительской задаче")
+                    Text("  /  ").foregroundStyle(Palette.muted)
+                }
                 Text(board.location(entry)).font(.system(size: 12)).lineLimit(1).foregroundStyle(Palette.muted)
                 Spacer()
                 tool(board.expanded ? "arrow.down.right.and.arrow.up.left" : "viewfinder",
@@ -290,19 +303,10 @@ struct TaskInspector: View {
                         .onChange(of: entry.title, initial: true) { _, value in
                             if !titleFocused { title = value }
                         }
-                        .onSubmit { board.finishInline(); noteFocused = true }
+                        .onSubmit { board.finishInline(); board.focusNote() }
                 }.padding(.horizontal, 14).padding(.top, 11)
-                TextEditor(text: $entry.note)
-                    .scrollContentBackground(.hidden).font(.system(size: 14))
-                    .focused($noteFocused)
-                    .overlay(alignment: .topLeading) {
-                        if entry.note.isEmpty {
-                            Text("Напишите что-нибудь…").font(.system(size: 14)).foregroundStyle(Palette.muted)
-                                .padding(.horizontal, 5).allowsHitTesting(false)
-                        }
-                    }
-                    .padding(.leading, 38).padding(.trailing, 14).padding(.top, 12).padding(.bottom, 8)
-                    .onChange(of: board.noteRequest) { _, _ in noteFocused = true }
+                TaskContent(entry: $entry, noteRequest: board.noteRequest, board: board)
+                    .padding(.leading, 43).padding(.trailing, 22).padding(.top, 12).padding(.bottom, 8)
                 parameters.padding(.horizontal, 11)
                 metadata.frame(height: 44).padding(.horizontal, 11)
             }.disabled(entry.deleted)
@@ -313,6 +317,9 @@ struct TaskInspector: View {
             Button("К заметке") { board.focusNote() }.keyboardShortcut(.return, modifiers: .shift).hidden()
         }
         .environment(popup)
+        .popover(item: $board.options) { option in
+            SchedulePanel(entry: $entry, option: option, today: board.today) { board.options = nil }
+        }
         .onExitCommand {
             if popup.consumeEscape() { return }
             if board.expanded { board.expanded = false }
@@ -325,8 +332,11 @@ struct TaskInspector: View {
             Menu {
                 Button("К названию") { titleFocused = true }
                 Button("К заметке") { board.focusNote() }
-                Button(entry.done ? "Вернуть в работу" : "Завершить") { entry.done.toggle() }
-                    .disabled(entry.trimmedTitle.isEmpty)
+                if board.inline == nil {
+                    TaskActions(board: board, item: entry)
+                } else {
+                    Button("Добавить пункт") { entry.addCheck() }
+                }
                 if board.inline != nil {
                     Button("Сохранить") { board.finishInline() }.disabled(entry.trimmedTitle.isEmpty)
                 }

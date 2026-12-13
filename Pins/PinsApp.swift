@@ -76,6 +76,12 @@ struct Home: View {
     @Bindable var board: Board
     @Environment(\.scenePhase) private var phase
     @FocusState private var searching: Bool
+    @State private var reminderRefresh = 0
+
+    private struct ReminderSync: Equatable {
+        let reminders: [LocalReminder]
+        let revision: Int
+    }
 
     private var sheetPanel: Binding<Panel?> {
         #if os(macOS)
@@ -115,8 +121,28 @@ struct Home: View {
         .alert("Хранилище Pins", isPresented: Binding(get: { board.library.issue != nil }, set: { if !$0 { board.library.issue = nil } })) {
             Button("Закрыть") { board.library.issue = nil }
         } message: { Text(board.library.issue ?? "") }
-        .onChange(of: phase) { _, _ in board.today = Day(.now) }
-        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in board.today = Day(.now) }
+        .onChange(of: phase, initial: true) { _, phase in
+            if phase == .active { board.refreshDay(); reminderRefresh += 1 }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
+            board.refreshDay()
+            reminderRefresh += 1
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in
+            board.refreshDay()
+            reminderRefresh += 1
+        }
+        .task(id: ReminderSync(reminders: LocalReminder.upcoming(board.data.entries), revision: reminderRefresh)) {
+            guard !board.library.blocked else { return }
+            do {
+                try await Task.sleep(for: .milliseconds(350))
+                try await LocalReminders.shared.synchronize(LocalReminder.upcoming(board.data.entries))
+            } catch is CancellationError {
+                return
+            } catch {
+                board.library.issue = "Не удалось обновить напоминания. " + error.localizedDescription
+            }
+        }
         .onDisappear { board.finishInline() }
         #if os(macOS)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in

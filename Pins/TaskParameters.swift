@@ -153,7 +153,7 @@ private struct DestinationPicker: View {
 }
 
 private enum Parameter: Int, CaseIterable, Identifiable {
-    case priority = 1, pin = 2, project = 4, date = 8, deadline = 16
+    case priority = 1, pin = 2, project = 4, date = 8, series = 32, deadline = 16, checks = 64, children = 128
 
     var id: Int { rawValue }
     var label: String {
@@ -163,6 +163,9 @@ private enum Parameter: Int, CaseIterable, Identifiable {
         case .project: "Проект"
         case .date: "Дата старта"
         case .deadline: "Крайний срок"
+        case .series: "Повторять"
+        case .checks: "Чек-лист"
+        case .children: "Подзадачи"
         }
     }
     var symbol: String {
@@ -172,6 +175,9 @@ private enum Parameter: Int, CaseIterable, Identifiable {
         case .project: "shuffle"
         case .date: "calendar"
         case .deadline: "flag"
+        case .series: "repeat"
+        case .checks: "checklist"
+        case .children: "list.bullet.indent"
         }
     }
     func isSet(on entry: Entry) -> Bool {
@@ -181,15 +187,19 @@ private enum Parameter: Int, CaseIterable, Identifiable {
         case .project: entry.project != nil
         case .date: entry.day != nil || entry.deferred
         case .deadline: entry.deadline != nil
+        case .series: entry.recurrence != nil
+        case .checks: !entry.checks.isEmpty
+        case .children: false
         }
     }
-    static let defaults = priority.rawValue | project.rawValue | date.rawValue | deadline.rawValue
+    static let defaults = priority.rawValue | project.rawValue | date.rawValue | deadline.rawValue | series.rawValue | checks.rawValue | children.rawValue
 }
 
 struct TaskParameters: View {
     let board: Board
     @Binding var entry: Entry
     @AppStorage("alwaysVisibleTaskParameters") private var always = Parameter.defaults
+    @AppStorage("hasContentParameters") private var migrated = false
 
     var body: some View {
         ForEach(Parameter.allCases) { parameter in
@@ -220,6 +230,12 @@ struct TaskParameters: View {
             }.padding(14).frame(width: 262)
                 .onExitCommand { shown.wrappedValue = false }
         }
+        .onAppear {
+            if !migrated {
+                always |= Parameter.series.rawValue | Parameter.checks.rawValue | Parameter.children.rawValue
+                migrated = true
+            }
+        }
         .help("Настроить параметры…").accessibilityLabel("Настроить параметры")
     }
 
@@ -248,6 +264,19 @@ struct TaskParameters: View {
             ProjectButton(board: board, entry: $entry)
         case .date:
             DayButton(board: board, entry: $entry)
+        case .series:
+            if entry.successor == nil { RepeatButton(board: board, entry: $entry) }
+        case .checks:
+            Button { entry.addCheck() } label: {
+                ParameterLabel(symbol: "checklist", title: "Чек-лист", active: !entry.checks.isEmpty)
+            }.buttonStyle(FlatButton()).help("Добавить пункт чек-листа")
+        case .children:
+            if board.data.entries.contains(where: { $0.id == entry.id }) {
+                Button { board.composeChild(of: entry) } label: {
+                    ParameterLabel(symbol: "list.bullet.indent", title: "Подзадачи",
+                                   active: !board.data.children(of: entry.id).isEmpty)
+                }.buttonStyle(FlatButton()).help("Новая подзадача")
+            }
         case .deadline:
             DayButton(board: board, entry: $entry, deadline: true)
         }

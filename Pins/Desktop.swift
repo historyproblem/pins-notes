@@ -13,8 +13,13 @@ struct Desktop: View {
                 if !board.expanded { DesktopToolbar(board: board) }
                 Color.white.opacity(0.05).frame(height: 1)
                 GeometryReader { area in
-                    let split = board.planning || (board.showDetail && (board.section != .habits || board.isSearching))
-                    let width = area.size.width
+                    let calendar = board.section == .calendar && !board.isSearching
+                    let planning = board.planning && !board.expanded && !calendar
+                    let extra = planning && board.current != nil && board.showDetail && area.size.width >= 1020
+                    let detail = board.showDetail && (board.section != .habits || board.isSearching)
+                    let split = planning || (detail && (!calendar || board.current != nil))
+                    let side = extra ? min(520, area.size.width * 0.36) : 0
+                    let width = area.size.width - side
                     // Resizing the window changes the task list first. Never overwrite
                     // the user's preferred detail width when the window gets narrower.
                     let resting = DesktopLayout.inspector(preferredWidth, available: width)
@@ -23,9 +28,16 @@ struct Desktop: View {
                         if !board.expanded { Workspace(board: board) }
                         if split {
                             Palette.divider.frame(width: 1)
-                            Inspector(board: board).frame(width: board.expanded ? width - 1 : right - 1)
+                            if !planning || extra {
+                                Inspector(board: board).frame(width: board.expanded ? width - 1 : right - 1)
+                            }
+                            if planning {
+                                if extra { Palette.divider.frame(width: 1) }
+                                CalendarWorkspace(board: board, compact: true).frame(width: (extra ? side : right) - 1)
+                            }
                         }
                     }
+                    .onChange(of: area.size.width, initial: true) { _, value in board.roomForPlanning = value >= 1020 }
                     .overlay(alignment: .trailing) {
                         if split && !board.expanded {
                             Color.clear.frame(width: 8).contentShape(Rectangle())
@@ -37,7 +49,7 @@ struct Desktop: View {
                                     .onEnded { move in
                                         preferredWidth = DesktopLayout.inspector(resting - move.translation.width, available: width)
                                     })
-                                .offset(x: 4 - right)
+                                .offset(x: 4 - right - side)
                         }
                     }
                 }
@@ -137,6 +149,7 @@ struct Sidebar: View {
                 ForEach([SectionID.unassigned, .someday, .archive, .trash], id: \.self) { section in
                     footer(section.icon, section.label, board.section == section && !board.isSearching) { board.go(section) }
                 }
+                footer("note.text", "Заметки", board.section == .notes) { board.go(.notes) }
                 footer("gearshape", "Настройки", false) { board.modal = .settings }
             }.padding(8)
         }.background(Palette.sidebar)
@@ -176,6 +189,8 @@ struct DesktopToolbar: View {
     @State private var filters = false
     @AppStorage("readStorageNotice") private var readStorageNotice = false
     @State private var focus = false
+    @State private var jumpDate = Date()
+    @State private var showJump = false
 
     var body: some View {
         HStack(spacing: 4) {
@@ -198,7 +213,23 @@ struct DesktopToolbar: View {
                 board.planning = false
                 board.showDetail.toggle()
             }
-            tool("calendar", "Календарь планирования", selected: board.planning) { board.finishInline(); board.planning.toggle() }
+            tool("calendar", "Перейти к дате") {
+                jumpDate = board.section == .calendar ? board.date : (board.planDay ?? board.today).date
+                showJump = true
+            }
+            .popover(isPresented: $showJump) {
+                VStack {
+                    DatePicker("Дата", selection: $jumpDate, displayedComponents: .date)
+                    DatePicker("Выберите день", selection: $jumpDate, displayedComponents: .date)
+                        .datePickerStyle(.graphical).labelsHidden()
+                    HStack {
+                        Button("Сегодня") { jumpDate = board.today.date }
+                        Spacer()
+                        Button("Открыть день") { showJump = false; board.jump(to: Day(jumpDate)) }
+                            .keyboardShortcut(.defaultAction)
+                    }
+                }.padding()
+            }
             tool("timer", "Помодоро", selected: board.timerEnd != nil) { board.modal = .timer }
             tool("bell", "Уведомления") {
                 board.modal = .notifications
@@ -245,7 +276,11 @@ struct DesktopToolbar: View {
                     Toggle("По алфавиту", isOn: $board.byTitle)
                 }.padding()
             }
-        tool("book", "Заметки") { board.go(.notes) }
+        tool("book", "Календарь планирования", selected: board.planning) {
+            board.finishInline()
+            if board.section == .calendar && !board.isSearching { board.go(.today) }
+            board.planning.toggle()
+        }
         tool("tag", "Теги") { tags.toggle() }
             .popover(isPresented: $tags) { tagList }
         tool("cup.and.saucer", "Проверка проектов") { review.toggle() }
@@ -257,10 +292,7 @@ struct DesktopToolbar: View {
     }
 
     private var tagList: some View {
-        let tagsInUse = Set(board.data.entries.filter { !$0.deleted }.flatMap {
-            ($0.title + " " + $0.note).split(whereSeparator: \.isWhitespace)
-                .filter { $0.hasPrefix("#") && $0.count > 1 }.map(String.init)
-        })
+        let tagsInUse = Set(board.data.entries.filter { !$0.deleted }.flatMap(\.tags))
         return VStack(alignment: .leading, spacing: 10) {
             if tagsInUse.isEmpty { Text("Добавьте #тег в название задачи или заметку.").frame(width: 210) }
             ForEach(tagsInUse.sorted(), id: \.self) { tag in

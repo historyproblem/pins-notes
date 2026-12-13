@@ -20,10 +20,20 @@ struct Workspace: View {
     }
     private var calendar: Bool { board.section == .calendar && !board.isSearching }
 
+    private var allPlans: Bool { board.section == .plans && !board.isSearching && board.planDay == nil }
     var body: some View {
+        #if os(macOS)
+        if calendar { CalendarWorkspace(board: board) } else { standard }
+        #else
+        standard
+        #endif
+    }
+
+    private var standard: some View {
         VStack(spacing: 0) {
             #if os(macOS)
             desktopTitle
+            if board.section == .plans && !board.isSearching { PlanStrip(board: board) }
             #else
             HStack(spacing: 11) {
                 Image(systemName: board.isSearching ? "magnifyingglass" : board.section.icon)
@@ -66,11 +76,16 @@ struct Workspace: View {
                                         .onChange(of: board.date) { _, _ in board.selected = nil }
                                     Text(Day(board.date).text).foregroundStyle(Palette.muted).padding(.vertical, 8)
                                 }
-                                if board.section == .plans && !board.isSearching {
+                                if allPlans {
                                     let groups = Dictionary(grouping: board.visible) { $0.day! }
-                                    ForEach(groups.keys.sorted(), id: \.self) { day in
+                                    let dates = Set(groups.keys).union((0..<14).map(board.today.adding))
+                                    ForEach(dates.sorted(), id: \.self) { day in
+                                        #if os(macOS)
+                                        PlanHeading(board: board, day: day)
+                                        #else
                                         Text(day.text).font(.headline).foregroundStyle(day < board.today ? .orange : Palette.accent)
                                             .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 14).padding(.leading, 10)
+                                        #endif
                                         rows(groups[day] ?? [])
                                     }
                                 } else {
@@ -91,11 +106,12 @@ struct Workspace: View {
                             #endif
                         }
                     }
+                    .id(board.planDay)
                     .onChange(of: board.inline?.id) { _, id in
                         if let id { scroll.scrollTo("draft-" + id.uuidString, anchor: .top) }
                     }
                     .overlay {
-                        if !previewTask && board.inline == nil && board.visible.isEmpty && !calendar {
+                        if !previewTask && board.inline == nil && board.visible.isEmpty && !calendar && !allPlans {
                             #if os(macOS)
                             GeometryReader { geometry in
                                 VStack(spacing: 10) {
@@ -289,37 +305,25 @@ struct Inspector: View {
     @Bindable var board: Board
     var body: some View {
         VStack(spacing: 0) {
-            if !board.planning, let item = board.current {
+            if let item = board.current {
                 TaskInspector(board: board, entry: board.binding(for: item))
                     .id(item.id)
             } else {
                 HStack {
                     Spacer()
                     tool("xmark", "Свернуть панель задачи") {
-                        if board.planning { board.planning = false } else { board.showDetail = false }
+                        board.showDetail = false
                     }
                 }.padding(.trailing, 8).frame(height: 44)
-                if board.planning {
-                    DatePicker("День", selection: $board.date, displayedComponents: .date)
-                        .datePickerStyle(.graphical).labelsHidden()
-                    Text(Day(board.date).text).padding().foregroundStyle(Palette.muted)
-                    ScrollView {
-                        ForEach(board.items(.calendar)) { entry in
-                            Button(entry.title) { board.open(entry) }.buttonStyle(.plain).padding(6)
-                        }
+                GeometryReader { geometry in
+                    VStack(spacing: 10) {
+                        Text("Выберите задачу").font(.system(size: 16, weight: .light)).tracking(0.06)
+                        Text("Кликните по задаче: заметка и другие параметры появятся в этом блоке.")
+                            .font(.system(size: 12, weight: .light)).tracking(-0.33).multilineTextAlignment(.center).lineSpacing(2)
                     }
-                    Button("Открыть день") { board.planning = false; board.go(.calendar) }.padding()
-                } else {
-                    GeometryReader { geometry in
-                        VStack(spacing: 10) {
-                            Text("Выберите задачу").font(.system(size: 16, weight: .light)).tracking(0.06)
-                            Text("Кликните по задаче: заметка и другие параметры появятся в этом блоке.")
-                                .font(.system(size: 12, weight: .light)).tracking(-0.33).multilineTextAlignment(.center).lineSpacing(2)
-                        }
-                        .foregroundStyle(Palette.muted)
-                        .frame(width: geometry.size.width - 64)
-                        .position(x: geometry.size.width / 2, y: geometry.size.height * 0.25 - 10)
-                    }
+                    .foregroundStyle(Palette.muted)
+                    .frame(width: geometry.size.width - 64)
+                    .position(x: geometry.size.width / 2, y: geometry.size.height * 0.25 - 10)
                 }
             }
         }
@@ -331,6 +335,8 @@ struct Editor: View {
     @Binding var entry: Entry
     let projects: [Project]
     @FocusState private var editingTitle: Bool
+    @State private var option: TaskOption?
+    @State private var focusNote = 0
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             TextField("Название задачи", text: $entry.title, axis: .vertical)
@@ -342,16 +348,25 @@ struct Editor: View {
                 Text("Без проекта").tag(UUID?.none)
                 ForEach(projects) { Text($0.title).tag(Optional($0.id)) }
             }
-            Toggle("Указать дату", isOn: Binding(get: { entry.day != nil }, set: { entry.day = $0 ? Day(.now) : nil; entry.someday = nil }))
+            Toggle("Указать дату", isOn: Binding(get: { entry.day != nil }, set: { entry.schedule($0 ? Day(.now) : nil) }))
             if entry.day == nil {
                 Toggle("Когда-нибудь", isOn: Binding(get: { entry.deferred }, set: { entry.someday = $0 }))
             }
             if let day = entry.day {
-                DatePicker("Дата", selection: Binding(get: { day.date }, set: { entry.day = Day($0) }), displayedComponents: .date)
+                DatePicker("Дата", selection: Binding(get: { day.date }, set: { entry.schedule(Day($0)) }), displayedComponents: .date)
             }
             Divider()
             Text("Заметка").font(.headline).foregroundStyle(Palette.muted)
-            TextEditor(text: $entry.note).font(.body).scrollContentBackground(.hidden).frame(minHeight: 110)
+            HStack {
+                Button("Чек-лист") { entry.addCheck() }
+                Button("Время") { option = .start }
+                Button("Срок") { option = .deadline }
+                if entry.successor == nil { Button("Повтор") { option = .series } }
+            }.buttonStyle(.plain).foregroundStyle(Palette.accent)
+            .popover(item: $option) { selected in
+                SchedulePanel(entry: $entry, option: selected, today: Day(.now)) { option = nil }
+            }
+            TaskContent(entry: $entry, noteRequest: focusNote).frame(minHeight: 240)
         }.toggleStyle(.switch)
     }
 }

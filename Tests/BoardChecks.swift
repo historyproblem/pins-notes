@@ -128,6 +128,33 @@ struct BoardChecks {
         precondition(board.draft.project == nil && board.draft.day == nil && !board.draft.deferred)
         board.cancelTask()
         precondition(board.data.entries == file.entries)
+        let date = board.today.adding(5)
+        board.go(.plans)
+        board.choosePlan(date)
+        board.compose()
+        precondition(board.draft.day == date)
+        _ = board.draft.addCheck()
+        board.draft.checks[0].title = "Проверить"
+        board.draft.recurrence = Recurrence(anchor: date)
+        board.cancelTask()
+        precondition(board.data.entries == file.entries)
+        board.jump(to: date)
+        precondition(board.section == .calendar && board.calendarMode == .day && board.planDay == nil)
+        board.compose(on: date, minutes: 510)
+        board.draft.title = "Встреча"
+        board.commit()
+        let meeting = board.current!
+        precondition(meeting.day == date && meeting.time?.start == 510)
+        board.go(.plans)
+        board.choosePlan(date)
+        precondition(board.visible == [meeting])
+        board.composeChild(of: meeting)
+        board.draft.title = "Слайды"
+        board.commit()
+        precondition(board.data.children(of: meeting.id).first?.title == "Слайды")
+        board.copyTask(meeting)
+        precondition(board.draft.id != meeting.id && board.draft.time == meeting.time)
+        board.cancelTask()
         print("Board checks passed")
     }
 }
