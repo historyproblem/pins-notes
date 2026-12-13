@@ -1,4 +1,3 @@
-#if os(macOS)
 import SwiftUI
 
 struct PlanStrip: View {
@@ -61,4 +60,3 @@ struct PlanHeading: View {
             .padding(.horizontal, 8).padding(.vertical, 5)
     }
 }
-#endif

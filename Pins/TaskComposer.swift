@@ -68,13 +68,14 @@ struct TaskComposer: View {
     private var editor: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: 10) {
-                TaskCheck(done: board.draft.done, priority: board.draft.priority) { board.draft.done.toggle() }
+                if board.draft.isNote { Image(systemName: "note.text").frame(width: 20, height: 24) }
+                else { TaskCheck(done: board.draft.done, priority: board.draft.priority) { board.draft.done.toggle() } }
                 VStack(alignment: .leading, spacing: 4) {
                     TextField("", text: $board.draft.title)
-                        .accessibilityLabel("Новая задача")
+                        .accessibilityLabel(board.draft.kindTitle)
                         .background(alignment: .leading) {
                             if board.draft.title.isEmpty {
-                                Text("Новая задача").foregroundStyle(Palette.muted).allowsHitTesting(false)
+                                Text(board.draft.kindTitle).foregroundStyle(Palette.muted).allowsHitTesting(false)
                             }
                         }
                         .textFieldStyle(.plain).font(.system(size: 18, weight: .medium))
@@ -107,7 +108,7 @@ struct TaskComposer: View {
                     Button("К заметке") { noteRequest += 1 }
                     Button("Чек-лист") { board.draft.addCheck() }.keyboardShortcut("i")
                     Divider()
-                    Button(board.draft.done ? "Вернуть в работу" : "Завершить") { board.draft.done.toggle() }
+                    if !board.draft.isNote { Button(board.draft.done ? "Вернуть в работу" : "Завершить") { board.draft.done.toggle() } }
                     Button(board.draft.pinned == true ? "Открепить" : "Закрепить") {
                         board.draft.pinned = board.draft.pinned == true ? nil : true
                     }.keyboardShortcut("0")

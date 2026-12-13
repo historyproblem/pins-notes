@@ -46,7 +46,7 @@ extension Day {
 extension Entry {
     var tags: Set<String> {
         Set((title + " " + allText).split(whereSeparator: \.isWhitespace)
-            .filter { $0.hasPrefix("#") && $0.count > 1 }.map(String.init))
+            .filter { $0.hasPrefix("#") && $0.count > 1 }.map(String.init)).union(labels ?? [])
     }
 }
 

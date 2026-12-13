@@ -10,16 +10,21 @@ struct Desktop: View {
         HStack(spacing: 0) {
             if board.showSidebar && !board.expanded { Sidebar(board: board).frame(width: 250) }
             VStack(spacing: 0) {
-                if !board.expanded { DesktopToolbar(board: board) }
+                if !board.expanded {
+                    DesktopToolbar(board: board)
+                    FocusStrip(board: board)
+                }
                 Color.white.opacity(0.05).frame(height: 1)
                 GeometryReader { area in
-                    let calendar = board.section == .calendar && !board.isSearching
+                    let tagsWidth = board.tagsVisible && !board.expanded ? min(320, area.size.width - 320) : 0
+                    let overlayTags = area.size.width - tagsWidth < 620
+                    let calendar = (board.section == .calendar && !board.isSearching) || board.section == .filters
                     let planning = board.planning && !board.expanded && !calendar
-                    let extra = planning && board.current != nil && board.showDetail && area.size.width >= 1020
+                    let extra = planning && board.current != nil && board.showDetail && area.size.width - tagsWidth >= 1020
                     let detail = board.showDetail && (board.section != .habits || board.isSearching)
-                    let split = planning || (detail && (!calendar || board.current != nil))
+                    let split = board.creatingProject == nil && (planning || (detail && ((!calendar && !board.projectBoard) || board.current != nil)))
                     let side = extra ? min(520, area.size.width * 0.36) : 0
-                    let width = area.size.width - side
+                    let width = area.size.width - side - (overlayTags ? 0 : tagsWidth)
                     // Resizing the window changes the task list first. Never overwrite
                     // the user's preferred detail width when the window gets narrower.
                     let resting = DesktopLayout.inspector(preferredWidth, available: width)
@@ -37,7 +42,8 @@ struct Desktop: View {
                             }
                         }
                     }
-                    .onChange(of: area.size.width, initial: true) { _, value in board.roomForPlanning = value >= 1020 }
+                    .frame(width: width + side)
+                    .onChange(of: area.size.width - tagsWidth, initial: true) { _, value in board.roomForPlanning = value >= 1020 }
                     .overlay(alignment: .trailing) {
                         if split && !board.expanded {
                             Color.clear.frame(width: 8).contentShape(Rectangle())
@@ -51,6 +57,10 @@ struct Desktop: View {
                                     })
                                 .offset(x: 4 - right - side)
                         }
+                    }
+                    .frame(width: area.size.width, alignment: .leading)
+                    .overlay(alignment: .trailing) {
+                        if tagsWidth > 0 { TagsPanel(board: board).frame(width: tagsWidth).shadow(radius: 6) }
                     }
                 }
             }
@@ -112,7 +122,7 @@ struct Sidebar: View {
                         Text("Мои проекты").font(.system(size: 12)).tracking(-0.18)
                         Spacer()
                         if overProjects {
-                            tool("plus", "Новый проект", selected: true) { board.modal = .project }
+                            tool("plus", "Новый проект", selected: true) { board.newProject() }
                                 .background { Circle().fill(Palette.action).frame(width: 24, height: 24) }
                         }
                         if overProjects || !projectsVisible {
@@ -130,10 +140,12 @@ struct Sidebar: View {
                             if board.focusProject == nil || board.focusProject == project.id {
                                 let color = Palette.projects[project.color]
                                 row(.project(project.id), project.title, color)
+                                    .padding(.leading, project.parent == nil ? 0 : 16)
+                                    .contextMenu { ProjectActions(board: board, project: project) }
                                     .overlay(alignment: .leading) { color.frame(width: 2) }
                             }
                         }
-                        Button { board.modal = .project } label: {
+                        Button { board.newProject() } label: {
                             HStack(spacing: 10) {
                                 Image(systemName: "plus").frame(width: 20)
                                 Text("Новый проект").font(.system(size: 12)).tracking(-0.18)
@@ -141,6 +153,7 @@ struct Sidebar: View {
                             }.padding(.horizontal, 8).frame(height: 32).foregroundStyle(Palette.muted)
                         }
                         .buttonStyle(FlatButton()).padding(.horizontal, 8).padding(.top, 6)
+                        .contextMenu { Button("Новый блокнот") { board.newProject(book: true) } }
                     }
                 }.padding(.top, 8)
             }
@@ -163,10 +176,12 @@ struct Sidebar: View {
     }
 
     private func row(_ section: SectionID, _ title: String, _ color: Color) -> some View {
-        let count = board.items(section).count
+        let count = board.items(section).filter { !$0.isNote }.count
         return Button { board.go(section) } label: {
             HStack(spacing: 10) {
-                Image(systemName: section.icon).font(.system(size: 15)).foregroundStyle(color).frame(width: 20)
+                if case .project(let id) = section, let project = board.project(id) {
+                    ProjectMark(project: project).font(.system(size: 15)).frame(width: 20)
+                } else { Image(systemName: section.icon).font(.system(size: 15)).foregroundStyle(color).frame(width: 20) }
                 Text(title).font(.system(size: 14, weight: .regular)).tracking(0.09).lineLimit(1)
                 Spacer(minLength: 0)
                 if count > 0 && section != .calendar && section != .plans {
@@ -184,10 +199,9 @@ struct DesktopToolbar: View {
     @Bindable var board: Board
     @FocusState private var searching: Bool
     @Environment(\.openWindow) private var openWindow
-    @State private var tags = false
-    @State private var review = false
-    @State private var filters = false
-    @AppStorage("readStorageNotice") private var readStorageNotice = false
+    @AppStorage("readNotices") private var readNotices = ""
+    @AppStorage("muteReminders") private var muted = false
+    @State private var notices = false
     @State private var focus = false
     @State private var jumpDate = Date()
     @State private var showJump = false
@@ -197,8 +211,9 @@ struct DesktopToolbar: View {
             if !board.showSidebar {
                 tool("sidebar.left", "Показать меню") { board.showSidebar = true }.padding(.leading, 80)
             }
+            if !searching || board.section == .search {
             Spacer(minLength: 0)
-            tool("plus", "Новая задача в отдельном окне") { board.compose() }
+            tool("plus", "Новая задача в отдельном окне") { board.quickAdd() }
             Button {
                 board.compose()
                 board.dictation = true
@@ -207,7 +222,17 @@ struct DesktopToolbar: View {
                     .foregroundStyle(LinearGradient(colors: [.blue, .purple], startPoint: .leading, endPoint: .trailing))
                     .frame(width: 28, height: 28)
             }.buttonStyle(FlatButton()).help("Голосовой ввод").accessibilityLabel("Голосовой ввод")
-            search
+            }
+            if board.section == .search {
+                Button { board.searchRequest += 1 } label: {
+                    Label("Поиск", systemImage: "magnifyingglass").frame(width: 160, height: 28)
+                }.buttonStyle(FlatButton()).keyboardShortcut("f")
+            } else { search }
+            if searching && board.section != .search {
+                Button("Искать везде") { searching = false; board.searchEverywhere() }
+                    .buttonStyle(.plain).foregroundStyle(Palette.accent)
+                tool("xmark", "Выйти из поиска") { board.query = ""; searching = false }
+            } else {
             tool("rectangle.split.2x1", "Режим отображения") {
                 board.finishInline()
                 board.planning = false
@@ -230,22 +255,25 @@ struct DesktopToolbar: View {
                     }
                 }.padding()
             }
-            tool("timer", "Помодоро", selected: board.timerEnd != nil) { board.modal = .timer }
-            tool("bell", "Уведомления") {
-                board.modal = .notifications
-                readStorageNotice = true
-            }
+            tool("timer", "Помодоро", selected: board.timerRunning) { board.showTimer() }
+            tool(muted ? "bell.slash" : "bell", "Уведомления") { notices.toggle() }
                 .overlay(alignment: .topTrailing) {
-                    if !readStorageNotice || !board.overdue.isEmpty {
+                    if !board.overdue.isEmpty && readNotices != board.noticeKey {
                         Circle().fill(Color(rgb: 0xED6A5E)).frame(width: 4, height: 4).padding(4)
                             .allowsHitTesting(false)
                     }
+                }
+                .popover(isPresented: $notices, arrowEdge: .bottom) {
+                    NoticePanel(board: board) { notices = false }
+                        .frame(width: 355).background(Palette.sidebar)
                 }
             if board.extended { extras }
             Palette.divider.frame(width: 1, height: 22)
             tool(board.extended ? "chevron.right.2" : "chevron.left.2",
                  board.extended ? "Свернуть инструменты" : "Развернуть инструменты") { board.extended.toggle() }
+            }
         }.padding(.trailing, 18).frame(height: 40)
+        .onChange(of: board.section) { _, _ in searching = false }
     }
 
     private var search: some View {
@@ -256,12 +284,14 @@ struct DesktopToolbar: View {
                     if board.query.isEmpty { Text("Поиск").foregroundStyle(Palette.muted).allowsHitTesting(false) }
                 }
                 .textFieldStyle(.plain).focused($searching).accessibilityLabel("Поиск")
+                .onSubmit { searching = false; board.searchEverywhere() }
+                .onExitCommand { board.query = ""; searching = false }
             if !board.query.isEmpty {
                 icon("xmark.circle.fill", "Очистить") { board.query = "" }
             }
         }
         .font(.system(size: 14)).padding(.horizontal, 9)
-        .frame(minWidth: 105, idealWidth: 160, maxWidth: 160, minHeight: 28, maxHeight: 28)
+        .frame(minWidth: 105, idealWidth: 160, maxWidth: searching ? .infinity : 160, minHeight: 28, maxHeight: 28)
         .background(Palette.field, in: RoundedRectangle(cornerRadius: 4))
         .overlay(alignment: .topLeading) { TipMarker(.search).offset(x: -5, y: -2) }
         .background { Button("") { searching = true }.keyboardShortcut("f").hidden() }
@@ -269,36 +299,22 @@ struct DesktopToolbar: View {
 
     @ViewBuilder private var extras: some View {
         tool("target", "Привычки") { board.go(.habits) }
-        tool("line.3.horizontal.decrease", "Фильтр задач") { filters.toggle() }
-            .popover(isPresented: $filters) {
-                VStack(alignment: .leading) {
-                    Toggle("Показывать выполненные", isOn: $board.showDone)
-                    Toggle("По алфавиту", isOn: $board.byTitle)
-                }.padding()
-            }
+        tool("line.3.horizontal.decrease", "Фильтр задач") { board.go(.filters) }
         tool("book", "Календарь планирования", selected: board.planning) {
             board.finishInline()
             if board.section == .calendar && !board.isSearching { board.go(.today) }
             board.planning.toggle()
         }
-        tool("tag", "Теги") { tags.toggle() }
-            .popover(isPresented: $tags) { tagList }
-        tool("cup.and.saucer", "Проверка проектов") { review.toggle() }
-            .popover(isPresented: $review) { projects(focusing: false) }
+        tool("tag", "Теги", selected: board.tagsVisible) { board.tagsVisible.toggle() }
+        tool("cup.and.saucer", "Проверка проектов", selected: board.reviewing) {
+            if board.reviewing { board.reviewing = false }
+            else if board.data.projects.contains(where: { !$0.isBook }) { board.startReview() }
+            else { focus = true }
+        }
         tool("viewfinder", "Фокус", selected: board.focusProject != nil) { focus.toggle() }
             .popover(isPresented: $focus) { projects(focusing: true) }
         tool("plus.rectangle.on.rectangle", "Открыть в новом окне") { openWindow(id: "planner") }
             .keyboardShortcut("n", modifiers: [.control, .command])
-    }
-
-    private var tagList: some View {
-        let tagsInUse = Set(board.data.entries.filter { !$0.deleted }.flatMap(\.tags))
-        return VStack(alignment: .leading, spacing: 10) {
-            if tagsInUse.isEmpty { Text("Добавьте #тег в название задачи или заметку.").frame(width: 210) }
-            ForEach(tagsInUse.sorted(), id: \.self) { tag in
-                Button(tag) { board.query = tag; tags = false }.buttonStyle(.plain)
-            }
-        }.padding()
     }
 
     private func projects(focusing: Bool) -> some View {
@@ -312,7 +328,6 @@ struct DesktopToolbar: View {
                 Button("\(project.title) · \(board.items(.project(project.id)).count)") {
                     if focusing { board.focusProject = project.id }
                     board.go(.project(project.id))
-                    review = false
                     focus = false
                 }.buttonStyle(.plain)
             }
@@ -336,6 +351,7 @@ enum WorkspaceTip: String {
 struct TipMarker: View {
     let tip: WorkspaceTip
     @AppStorage private var seen: Bool
+    @AppStorage("showTips") private var enabled = true
     @State private var presented = false
 
     init(_ tip: WorkspaceTip) {
@@ -344,7 +360,7 @@ struct TipMarker: View {
     }
 
     var body: some View {
-        if !seen {
+        if enabled && !seen {
             Button { presented.toggle() } label: {
                 Circle().fill(Color(rgb: 0xF4BE52))
                     .frame(width: 8, height: 8)
@@ -355,6 +371,7 @@ struct TipMarker: View {
             .popover(isPresented: $presented) {
                 VStack(alignment: .leading, spacing: 12) {
                     Text(tip.text).fixedSize(horizontal: false, vertical: true)
+                    Button("Скрыть подсказки") { enabled = false; presented = false }.buttonStyle(.plain)
                     Button("Понятно") { presented = false; seen = true }.buttonStyle(.plain)
                         .foregroundStyle(Palette.accent)
                 }.frame(width: 235, alignment: .leading).padding()

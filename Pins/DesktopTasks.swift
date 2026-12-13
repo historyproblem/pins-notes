@@ -10,7 +10,7 @@ extension Board {
     }
 
     func location(_ item: Entry) -> String {
-        project(item.project)?.title ?? (item.day == nil && !item.deferred ? "Входящие" : "Без проекта")
+        project(item.project)?.title ?? (item.isNote ? "Заметки" : item.day == nil && !item.deferred ? "Входящие" : "Без проекта")
     }
 }
 
@@ -138,18 +138,17 @@ struct DesktopRow: View {
 
 struct TaskBar: View {
     @Bindable var board: Board
-    let habits: Bool
     @AppStorage("hideNoteShortcut") private var hideShortcut = false
 
     var body: some View {
         HStack(spacing: 12) {
             if board.inline == nil {
                 Button {
-                    if habits { board.modal = .habit } else { board.createInList() }
+                    board.createInList()
                 } label: {
                     HStack(spacing: 7) {
                         Image(systemName: "plus").font(.system(size: 13))
-                        Text(habits ? "Новая привычка" : "Новая задача")
+                        Text(board.notebook ? "Новая заметка" : "Новая задача")
                     }
                     .font(.system(size: 12)).tracking(-0.1).padding(.horizontal, 10).frame(height: 32)
                     .foregroundStyle(Palette.accent)
@@ -157,7 +156,7 @@ struct TaskBar: View {
                 }
                 .buttonStyle(.plain).fixedSize().keyboardShortcut(.space, modifiers: [])
             }
-            if let item = board.current, !item.deleted && !habits {
+            if let item = board.current, !item.deleted {
                 let entry = board.binding(for: item)
                 DayButton(board: board, entry: entry, compact: true)
                 ProjectButton(board: board, entry: entry, compact: true)
@@ -176,7 +175,7 @@ struct TaskBar: View {
         .frame(height: 32)
         .padding(8).background(Palette.sidebar.opacity(0.76), in: RoundedRectangle(cornerRadius: 8))
         .overlay(alignment: .topLeading) {
-            if !habits { TipMarker(.create).offset(x: -5, y: 8) }
+            TipMarker(.create).offset(x: -5, y: 8)
         }
         .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16)
         .padding(.bottom, board.section == .unassigned ? 20 : 8)
@@ -288,10 +287,13 @@ struct TaskInspector: View {
             Color.white.opacity(0.05).frame(height: 1)
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .top, spacing: 10) {
-                    TaskCheck(done: entry.done, priority: entry.priority) { entry.done.toggle() }
-                        .disabled(entry.trimmedTitle.isEmpty)
-                    TextField("Новая задача", text: $title,
-                              prompt: Text("Новая задача").foregroundColor(Palette.muted))
+                    if entry.isNote { Image(systemName: "note.text").frame(width: 20, height: 24) }
+                    else {
+                        TaskCheck(done: entry.done, priority: entry.priority) { entry.done.toggle() }
+                            .disabled(entry.trimmedTitle.isEmpty)
+                    }
+                    TextField(entry.kindTitle, text: $title,
+                              prompt: Text(entry.kindTitle).foregroundColor(Palette.muted))
                         .font(.system(size: 18, weight: .medium)).textFieldStyle(.plain)
                         .frame(minHeight: 24).focused($titleFocused)
                         .onChange(of: title) { _, value in

@@ -1,7 +1,7 @@
 import Foundation
 
 enum SectionID: Hashable {
-    case inbox, today, plans, calendar, habits, project(UUID), unassigned, someday, archive, trash, notes
+    case inbox, today, plans, calendar, habits, project(UUID), unassigned, someday, archive, trash, notes, search, filters, tag(String)
 
     static let primary: [SectionID] = [.inbox, .today, .plans, .calendar, .habits]
 
@@ -15,6 +15,9 @@ enum SectionID: Hashable {
         case .project: "Проект"
         case .unassigned: "Без проекта"
         case .someday: "Когда-нибудь"
+        case .search: "Поиск"
+        case .filters: "Фильтр"
+        case .tag(let name): name
         case .notes: "Заметки"
         case .archive: "Архив"
         case .trash: "Корзина"
@@ -31,6 +34,9 @@ enum SectionID: Hashable {
         case .project: "circle"
         case .unassigned: "shuffle"
         case .someday: "rainbow"
+        case .search: "magnifyingglass"
+        case .filters: "line.3.horizontal.decrease"
+        case .tag: "tag"
         case .notes: "book"
         case .archive: "clock.arrow.circlepath"
         case .trash: "trash"
@@ -86,6 +92,11 @@ struct Entry: Identifiable, Codable, Equatable {
     var time: TaskTime?
     var recurrence: Recurrence?
     var successor: UUID?
+    var standalone: Bool?
+    var lane: UUID?
+    var labels: Set<String>?
+    var isNote: Bool { standalone == true }
+    var kindTitle: String { isNote ? "Новая заметка" : "Новая задача" }
 
     mutating func cyclePriority() {
         switch priority {
@@ -123,12 +134,24 @@ struct Project: Identifiable, Codable {
     var id = UUID()
     var title: String
     var color: Int
+    var details: String?
+    var emoji: String?
+    var notebook: Bool?
+    var lanes: [ProjectLane]?
+    var boardMode: Bool?
+    var sort: ListOrder?
+    var reverse: Bool?
+    var reviewed: Day?
+    var parent: UUID?
+    var isBook: Bool { notebook == true }
 }
 
 struct Habit: Identifiable, Codable {
     var id = UUID()
     var title: String
     var checks = Set<Day>()
+    var details: String?
+    var color: Int?
 
     mutating func toggle(_ day: Day) {
         if !checks.insert(day).inserted { checks.remove(day) }
@@ -139,16 +162,37 @@ struct Planner: Codable {
     var entries: [Entry] = []
     var projects: [Project] = []
     var habits: [Habit] = []
+    var knownTags: Set<String>?
+    var completionDates: [UUID: Day]?
+    var clock: WorkClock?
+    var sessions: [WorkSession]?
+    var preferences: Preferences?
+    var settings: Preferences {
+        get { preferences ?? Preferences() }
+        set { preferences = newValue }
+    }
 
     func list(_ section: SectionID, today: Day, selected: Day, search: String = "", showDone: Bool = false) -> [Entry] {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
         return entries.filter { item in
-            if !query.isEmpty {
+            if !query.isEmpty || section == .search {
                 let project = projects.first { $0.id == item.project }?.title ?? ""
-                return !item.deleted && [item.title, item.allText, project].contains { $0.localizedStandardContains(query) }
+                let names = [item.title, item.allText, project] + Array(item.labels ?? [])
+                return !item.deleted && (query.isEmpty || names.contains { $0.localizedStandardContains(query) })
             }
             if section == .trash { return item.deleted }
             if item.deleted { return false }
+            if case .tag(let name) = section { return item.tags.contains(name) }
+            if section == .filters { return true }
+            if item.isNote {
+                switch section {
+                case .notes: return true
+                case .someday: return item.deferred
+                case .project(let id): return item.project == id
+                case .calendar: return item.day == selected
+                default: return false
+                }
+            }
             if section == .archive { return item.done }
             if item.done && !showDone { return false }
             switch section {
@@ -167,6 +211,19 @@ struct Planner: Codable {
 
     mutating func save(_ value: Entry, now: Date = .now) {
         var item = value
+        if item.isNote {
+            item.done = false
+            item.recurrence = nil
+            item.deadline = nil
+            item.parent = nil
+        }
+        if let lane = item.lane, !projects.contains(where: { $0.id == item.project && $0.columns.contains { $0.id == lane } }) {
+            item.lane = nil
+        }
+        if item.done && completionDates?[item.id] == nil {
+            if completionDates == nil { completionDates = [:] }
+            completionDates?[item.id] = Day(now)
+        } else if !item.done { completionDates?[item.id] = nil }
         if item.day == nil { item.time = nil; item.recurrence = nil }
         item.modifiedAt = now
         if let index = entries.firstIndex(where: { $0.id == item.id }) {

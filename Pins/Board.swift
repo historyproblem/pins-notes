@@ -7,7 +7,7 @@ enum TaskOption: String, Identifiable {
 }
 
 enum Panel: String, Identifiable {
-    case task, project, habit, timer, settings, notifications, menu, calendar
+    case task, tags, timer, settings, notifications, menu, calendar
     var id: Self { self }
 }
 
@@ -47,7 +47,12 @@ final class Board {
         get { library.data }
         set { library.data = newValue }
     }
-    init(library: Library) { self.library = library }
+    init(library: Library) {
+        self.library = library
+        showDetail = library.data.settings.openDetail
+        showDone = library.data.settings.completed
+        extended = !library.data.settings.compactTools
+    }
 
     var section = SectionID.today
     var selected: UUID?
@@ -130,6 +135,8 @@ final class Board {
 
     func createInList() {
         guard modal == nil && !library.blocked else { return }
+        if section == .habits && !isSearching { editingHabit = Habit(title: ""); return }
+        if notebook { composeNote(); return }
         #if os(macOS)
         guard showDetail, !isSearching, section == .inbox || (section == .today && !kanban) else {
             compose()
@@ -189,7 +196,106 @@ final class Board {
         willSet { if newValue != nil { finishInline() } }
     }
     var draft = Entry(title: "")
-    var timerEnd: Date?
+    var timerRunning: Bool { data.clock?.started != nil }
+    var tagsVisible = false
+    var scope = SearchScope.items
+    var filter = RecordFilter()
+    var order = ListOrder.manual
+    var reversed = false
+    var grouping = GroupMode.none
+    var reviewing = false
+    var creatingProject: Project?
+    var editingLane: ProjectLane?
+    var laneIndex: Int?
+    var editingHabit: Habit?
+    var searchRequest = 0
+    var previousSection = SectionID.today
+    var revealLane: UUID?
+    var activeProject: Project? {
+        guard case let .project(id) = section, !isSearching else { return nil }
+        return project(id)
+    }
+    var projectBoard: Bool { activeProject?.boardMode == true }
+    var notebook: Bool { activeProject?.isBook == true || (section == .notes && !isSearching) }
+
+    func newProject(book: Bool = false, parent: UUID? = nil) {
+        clearSelection()
+        query = ""
+        modal = nil
+        planning = false
+        creatingProject = Project(title: "", color: data.projects.count % 6, notebook: book, parent: parent)
+    }
+
+    func saveProject(_ project: Project) {
+        guard !project.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        if let index = data.projects.firstIndex(where: { $0.id == project.id }) {
+            data.projects[index] = project
+        } else {
+            data.projects.append(project)
+            go(.project(project.id))
+        }
+    }
+    func editLane(_ lane: ProjectLane? = nil, at index: Int? = nil) {
+        laneIndex = index
+        editingLane = lane ?? ProjectLane(title: "")
+    }
+    func saveLane(_ name: String) {
+        guard var project = activeProject, var lane = editingLane else { return }
+        lane.title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !lane.title.isEmpty else { return }
+        if let index = project.columns.firstIndex(where: { $0.id == lane.id }) {
+            project.columns[index] = lane
+        } else {
+            let end = project.columns.count
+            project.columns.insert(lane, at: min(laneIndex ?? end, end))
+        }
+        saveProject(project)
+        editingLane = nil
+    }
+    func composeNote() {
+        guard modal == nil, !library.blocked else { return }
+        compose()
+        draft.standalone = true
+        draft.someday = nil
+        if section != .calendar { draft.day = nil }
+    }
+    func composeIn(_ lane: UUID) {
+        compose()
+        draft.lane = lane
+    }
+    func searchEverywhere() {
+        let previous = query
+        go(.search)
+        query = previous
+        scope = .items
+        searchRequest += 1
+    }
+    func startReview() {
+        guard let project = data.projects.filter({ !$0.isBook }).min(by: {
+            ($0.reviewed?.date ?? .distantPast) < ($1.reviewed?.date ?? .distantPast)
+        }) else { return }
+        focusProject = nil
+        go(.project(project.id))
+        reviewing = true
+    }
+    func markReviewed() {
+        guard var project = activeProject else { return }
+        project.reviewed = today
+        saveProject(project)
+        if data.projects.contains(where: { candidate in
+            !candidate.isBook && (candidate.reviewed?.adding(data.settings.reviewDays) ?? today) <= today
+        }) { startReview() }
+        else { reviewing = false }
+    }
+    func showTimer(for item: Entry? = nil) {
+        var clock = data.activeClock
+        if clock.started == nil && clock.accumulated == 0 {
+            clock.task = item?.id
+            clock.project = item?.project ?? activeProject?.id
+            if clock != data.activeClock { data.activeClock = clock }
+        }
+        modal = .timer
+    }
 
     var focusProject: UUID?
     var extended = true
@@ -198,7 +304,7 @@ final class Board {
     var roomForPlanning = false
     var dictation = false
 
-    var isSearching: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    var isSearching: Bool { section == .search || !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     var title: String {
         if isSearching { return "Поиск" }
         if section == .plans, let planDay { return planDay.text }
@@ -215,6 +321,13 @@ final class Board {
             if let planDay { rows = rows.filter { $0.day == planDay } }
             rows.sort { ($0.time?.start ?? -1) < ($1.time?.start ?? -1) }
         }
+        if section == .filters && !isSearching {
+            rows = rows.filter { filter.accepts($0, completed: data.completionDates?[$0.id]) }
+        }
+        if let project = activeProject {
+            return (project.sort ?? .manual).arranged(rows, reverse: project.reverse ?? false)
+        }
+        if order != .manual && !byTitle { return order.arranged(rows, reverse: reversed) }
         guard byTitle || rows.contains(where: { $0.pinned == true }) else { return rows }
         return rows.sorted {
             if ($0.pinned == true) != ($1.pinned == true) { return $0.pinned == true }
@@ -222,16 +335,32 @@ final class Board {
         }
     }
     var overdue: [Entry] {
-        items(.plans).filter { ($0.day ?? today) < today }
+        items(.plans).filter { !$0.done && !$0.isNote && ($0.day ?? today) < today }
+    }
+    var noticeKey: String {
+        overdue.map { item in
+            item.id.uuidString + "-" + String(Int(item.day?.date.timeIntervalSince1970 ?? 0))
+        }.sorted().joined(separator: ",")
     }
     func go(_ destination: SectionID) {
+        if section != .search && section != .filters { previousSection = section }
+        revealLane = nil
         clearSelection()
+        creatingProject = nil
+        editingLane = nil
+        editingHabit = nil
+        reviewing = false
         query = ""
         planDay = nil
-        if destination == .calendar { planning = false }
+        if destination == .calendar || destination == .habits || destination == .filters { planning = false }
         section = destination
         if case .project(let id) = destination, focusProject != nil { focusProject = id }
         modal = nil
+    }
+    func quickAdd() {
+        guard modal == nil else { return }
+        compose()
+        if data.settings.quickInbox { draft = Entry(title: "") }
     }
     func compose() {
         guard modal == nil, !library.blocked else { return }
@@ -245,7 +374,11 @@ final class Board {
             case .someday: draft.someday = true
             case .calendar: draft.day = Day(date)
             case .plans: draft.day = planDay ?? today
-            case .project(let id): draft.project = id
+            case .project(let id):
+                draft.project = id
+                if project(id)?.isBook == true { draft.standalone = true }
+            case .tag(let tag): draft.labels = [tag]
+            case .notes: draft.standalone = true
             default: break
             }
         }
@@ -282,7 +415,8 @@ final class Board {
         if section == .calendar && !isSearching, let day = draft.day { date = day.date }
         if section == .plans && !isSearching && planDay != nil { planDay = draft.day }
         if !visible.contains(where: { $0.id == draft.id }) {
-            if draft.done { go(.archive) }
+            if draft.isNote { go(draft.project.map(SectionID.project) ?? .notes) }
+            else if draft.done { go(.archive) }
             else if draft.deferred { go(.someday) }
             else if let project = draft.project { go(.project(project)) }
             else if let day = draft.day { date = day.date; go(day == today ? .today : .calendar) }

@@ -3,15 +3,14 @@ import SwiftUI
 struct PanelView: View {
     @Bindable var board: Board
     let panel: Panel
-    @State private var name = ""
-    @State private var color = 0
     @State private var selectedDay = Date()
-    @FocusState private var focus: Bool
-    private var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
-
     var body: some View {
         Group {
-            if panel == .menu {
+            if panel == .timer { ClockPanel(board: board) }
+            else if panel == .notifications { NoticePanel(board: board) { board.modal = nil } }
+            else if panel == .settings { PreferencesView(board: board) }
+            else if panel == .tags { TagsPanel(board: board) }
+            else if panel == .menu {
                 Sidebar(board: board)
             } else {
                 VStack(alignment: .leading, spacing: 20) {
@@ -27,99 +26,36 @@ struct PanelView: View {
                                 .foregroundStyle(Palette.muted)
                         }
                         ScrollView {
-                            Editor(entry: $board.draft, projects: board.data.projects)
+                            Editor(entry: $board.draft, projects: board.data.projects, board: board).id(board.draft.id)
                                 .disabled(board.draft.deleted)
-                        }
+                        }.scrollDismissesKeyboard(.interactively)
                         if !board.draft.deleted {
                             action("Сохранить", enabled: !board.draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
                                 board.commit()
                             }
                         }
-                    case .project, .habit:
-                        TextField("Название", text: $name).textFieldStyle(.roundedBorder)
-                            .focused($focus).onAppear { focus = true }
-                            .onSubmit { create() }
-                        if panel == .project {
-                            HStack(spacing: 14) {
-                                ForEach(Palette.projects.indices, id: \.self) { index in
-                                    Button { color = index } label: {
-                                        Circle().fill(Palette.projects[index]).frame(width: 27, height: 27)
-                                            .overlay { if index == color { Image(systemName: "checkmark") } }
-                                    }.buttonStyle(.plain).accessibilityLabel("Цвет \(index + 1)")
-                                }
-                            }
-                        }
-                        action("Создать", enabled: !trimmed.isEmpty) { create() }
                     case .calendar:
                         DatePicker("Выберите день", selection: $selectedDay, displayedComponents: .date)
                             .datePickerStyle(.graphical).labelsHidden().onAppear { selectedDay = board.date }
-                        action("Открыть день") { board.date = selectedDay; board.go(.calendar) }
-                    case .timer:
-                        TimelineView(.periodic(from: .now, by: 1)) { clock in
-                            let left = max(0, Int(ceil(board.timerEnd?.timeIntervalSince(clock.date) ?? 1500)))
-                            Text(left == 0 ? "Перерыв" : String(format: "%02d:%02d", left / 60, left % 60))
-                                .font(.system(size: 48, weight: .medium, design: .rounded))
-                                .monospacedDigit().frame(maxWidth: .infinity)
-                        }
-                        Text("25 минут на одно дело. Таймер продолжит отсчёт, если закрыть панель.")
-                            .foregroundStyle(Palette.muted)
-                        action(board.timerEnd == nil ? "Начать" : "Сбросить") {
-                            board.timerEnd = board.timerEnd == nil ? Date().addingTimeInterval(1500) : nil
-                        }
-                    case .notifications:
-                        #if os(macOS)
-                        Text("Задачи сохраняются только на этом Mac. Синхронизация с iPhone пока не подключена.")
-                            .foregroundStyle(Palette.muted)
-                        #endif
-                        Text("На сегодня • \(board.items(.today).count)")
-                        Text("Просрочено • \(board.overdue.count)")
-                        let reminders = LocalReminder.upcoming(board.data.entries)
-                        if !reminders.isEmpty {
-                            Text("Ближайшие напоминания").font(.headline)
-                            ForEach(reminders.prefix(4), id: \.id) { reminder in
-                                HStack {
-                                    Text(reminder.title).lineLimit(1)
-                                    Spacer()
-                                    Text(reminder.date, format: .dateTime.day().month().hour().minute())
-                                        .foregroundStyle(Palette.muted)
-                                }
-                            }
-                        }
-                        if !board.overdue.isEmpty {
-                            ScrollView {
-                                ForEach(board.overdue) { item in
-                                    Button(item.title) {
-                                        board.go(.plans)
-                                        board.open(item)
-                                    }.buttonStyle(.plain).frame(maxWidth: .infinity, alignment: .leading).padding(6)
-                                }
-                            }.frame(maxHeight: 180)
-                        }
-                        action("Открыть план на сегодня") { board.go(.today) }
-                    case .settings:
-                        Toggle("Показывать выполненные", isOn: $board.showDone)
-                        Toggle("По алфавиту", isOn: $board.byTitle)
-                        Text("Данные хранятся на этом устройстве. Сервер пока не подключён.")
-                            .foregroundStyle(Palette.muted)
-                    case .menu: EmptyView()
+                        action("Открыть день") { board.jump(to: Day(selectedDay)) }
+                    case .settings, .tags, .menu, .timer, .notifications: EmptyView()
                     }
                 }.padding(24)
             }
         }
         #if os(macOS)
-        .frame(width: 410, height: panel == .task ? 495 : nil)
+        .frame(width: panel == .timer || panel == .settings ? nil : 410, height: panel == .task ? 495 : nil)
         #endif
         .foregroundStyle(.white)
     }
 
     private var title: String {
         switch panel {
-        case .task: board.data.entries.contains(where: { $0.id == board.draft.id }) ? "Задача" : "Новая задача"
-        case .project: "Новый проект"
-        case .habit: "Новая привычка"
+        case .task: board.draft.isNote ? "Заметка" : "Задача"
         case .timer: "Помодоро"
         case .settings: "Настройки списка"
         case .notifications: "Сводка"
+        case .tags: "Теги"
         case .menu: "Разделы"
         case .calendar: "Календарь"
         }
@@ -133,15 +69,85 @@ struct PanelView: View {
         }
     }
 
-    private func create() {
-        guard !trimmed.isEmpty, board.modal == panel else { return }
-        if panel == .project {
-            let project = Project(title: trimmed, color: color)
-            board.data.projects.append(project)
-            board.go(.project(project.id))
-        } else {
-            board.data.habits.append(Habit(title: trimmed))
-            board.go(.habits)
+}
+private struct NoticeSummary: View {
+    let board: Board
+    let close: () -> Void
+
+    var body: some View {
+        let reminders = LocalReminder.upcoming(board.data.entries)
+        VStack(alignment: .leading, spacing: 12) {
+            if !board.overdue.isEmpty {
+                Text("Просрочено · \(board.overdue.count)").foregroundStyle(Palette.muted)
+                ScrollView {
+                    VStack(spacing: 0) {
+                        ForEach(board.overdue) { item in
+                            Button {
+                                close()
+                                board.go(.plans)
+                                board.open(item)
+                            } label: {
+                                HStack {
+                                    Text(item.title).lineLimit(1)
+                                    Spacer()
+                                    Text(item.day?.shortText ?? "").foregroundStyle(.red)
+                                }.frame(minHeight: 32).contentShape(Rectangle())
+                            }.buttonStyle(.plain)
+                        }
+                    }
+                }.frame(height: min(CGFloat(board.overdue.count) * 32, 160))
+            }
+            if !reminders.isEmpty {
+                Text("Ближайшие напоминания").foregroundStyle(Palette.muted)
+                ForEach(reminders.prefix(4), id: \.id) { reminder in
+                    HStack {
+                        Text(reminder.title).lineLimit(1)
+                        Spacer()
+                        Text(reminder.date, format: .dateTime.day().month().hour().minute())
+                            .foregroundStyle(Palette.muted)
+                    }
+                }
+            } else if board.overdue.isEmpty {
+                Text("Нет просроченных задач и ближайших напоминаний.")
+                    .foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
+            }
         }
+    }
+}
+
+struct NoticePanel: View {
+    let board: Board
+    let close: () -> Void
+    @AppStorage("readNotices") private var readNotices = ""
+    @AppStorage("muteReminders") private var muted = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Text("Уведомления").font(.headline)
+                Spacer()
+                icon(muted ? "bell.slash" : "bell", muted ? "Включить напоминания" : "Приостановить напоминания") {
+                    muted.toggle()
+                }
+                icon("xmark", "Закрыть", action: close)
+            }
+            if muted {
+                Text("Напоминания Pins на этом устройстве приостановлены.")
+                    .foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+            }
+            NoticeSummary(board: board, close: close)
+            if !board.overdue.isEmpty {
+                Button(readNotices == board.noticeKey ? "Все прочитаны" : "Отметить все как прочитанные") {
+                    readNotices = board.noticeKey
+                }.disabled(readNotices == board.noticeKey)
+            }
+            Divider()
+            Button {
+                close()
+                board.go(.today)
+            } label: {
+                Label("Сегодня · \(board.items(.today).count)", systemImage: "star")
+            }.buttonStyle(.plain).foregroundStyle(Palette.accent)
+        }.padding(18).foregroundStyle(.white)
     }
 }

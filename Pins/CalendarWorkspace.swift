@@ -1,5 +1,30 @@
-#if os(macOS)
 import SwiftUI
+
+#if os(iOS)
+struct FlatButton: ButtonStyle {
+    var selected = false
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.contentShape(Rectangle()).background(selected || configuration.isPressed ? Palette.selected : .clear)
+    }
+}
+
+func tool(_ symbol: String, _ title: String, selected: Bool = false, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+        Image(systemName: symbol).frame(width: 32, height: 38)
+            .foregroundStyle(selected ? Palette.accent : Palette.muted)
+    }.buttonStyle(.plain).accessibilityLabel(title)
+}
+#endif
+
+private extension View {
+    @ViewBuilder func calendarMenu() -> some View {
+        #if os(macOS)
+        menuStyle(.button)
+        #else
+        self
+        #endif
+    }
+}
 
 struct CalendarWorkspace: View {
     @Bindable var board: Board
@@ -72,7 +97,13 @@ struct CalendarWorkspace: View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 4) {
                 if !compact {
-                    Button { board.showSidebar.toggle() } label: {
+                    Button {
+                        #if os(iOS)
+                        board.modal = .menu
+                        #else
+                        board.showSidebar.toggle()
+                        #endif
+                    } label: {
                         Image(systemName: "calendar").font(.system(size: 15)).frame(width: 28, height: 28)
                     }.buttonStyle(FlatButton()).help("Боковое меню")
                 }
@@ -90,6 +121,7 @@ struct CalendarWorkspace: View {
     private var periodMenu: some View {
         Menu {
             Toggle("Скрыть выходные", isOn: $weekdaysOnly)
+            Button("Новая заметка") { board.composeNote(); board.draft.schedule(date) }
             Button("Новая задача") { board.compose(on: mode == .day ? days[0] : date) }
             if compact { Button("Открыть день") { board.jump(to: date) } }
         } label: {
@@ -97,7 +129,7 @@ struct CalendarWorkspace: View {
                 Text(period).font(.system(size: compact ? 15 : 20, weight: .medium)).lineLimit(1)
                 Image(systemName: "ellipsis").foregroundStyle(Palette.muted)
             }.padding(.horizontal, 8).frame(height: 32)
-        }.menuStyle(.button).buttonStyle(FlatButton()).menuIndicator(.hidden)
+        }.calendarMenu().buttonStyle(FlatButton()).menuIndicator(.hidden)
     }
 
     @ViewBuilder private func controls(wide: Bool) -> some View {
@@ -116,7 +148,7 @@ struct CalendarWorkspace: View {
                 Image(systemName: "chevron.up.chevron.down").font(.caption2).foregroundStyle(Palette.muted)
             }.padding(.horizontal, wide ? 10 : 4).frame(height: 28)
                 .background(Palette.field, in: RoundedRectangle(cornerRadius: 4))
-        }.menuStyle(.button).menuIndicator(.hidden).buttonStyle(FlatButton()).fixedSize()
+        }.calendarMenu().menuIndicator(.hidden).buttonStyle(FlatButton()).fixedSize()
         tool("calendar", "Дата в календаре") { pickerVisible.toggle() }
             .popover(isPresented: $pickerVisible) {
                 DatePicker("Дата", selection: dateSelection, displayedComponents: .date)
@@ -236,14 +268,29 @@ struct CalendarWorkspace: View {
 
     private func event(_ entry: Entry, height: CGFloat = 20) -> some View {
         let color = board.project(entry.project).map { Palette.projects[$0.color] } ?? Color(rgb: 0x708995)
+        let fullTitle = (entry.time.map { $0.text + " " } ?? "") + entry.title
+        #if os(iOS)
+        let narrow = mode == .month || mode == .week || mode == .four
+        #else
+        let narrow = false
+        #endif
+        let title = narrow && height <= 32 ? entry.time.map { TaskTime.clock($0.start) } ?? entry.title : fullTitle
         return Button { board.open(entry) } label: {
-            Text((entry.time.map { $0.text + " " } ?? "") + entry.title)
-                .font(.system(size: 12)).strikethrough(entry.done).lineLimit(height > 32 ? 3 : 1)
-                .padding(.horizontal, 8).padding(.top, 2)
+            Text(title)
+                .font(.system(size: narrow ? 11 : 12)).strikethrough(entry.done).lineLimit(height > 32 ? 3 : 1)
+                .minimumScaleFactor(narrow && entry.time != nil && height <= 32 ? 0.75 : 1)
+                .padding(.leading, narrow ? 5 : 8).padding(.trailing, narrow ? 2 : 8).padding(.top, 2)
                 .frame(maxWidth: .infinity, alignment: .leading).frame(height: height, alignment: .topLeading)
                 .background(color.opacity(board.selected == entry.id ? 0.68 : 0.46))
                 .overlay(alignment: .leading) { color.frame(width: 3) }.clipShape(RoundedRectangle(cornerRadius: 4))
-        }.buttonStyle(.plain).help(entry.title).contextMenu { TaskActions(board: board, item: entry) }
+        }.buttonStyle(.plain).accessibilityLabel(fullTitle).help(entry.title).contextMenu {
+            #if os(macOS)
+            TaskActions(board: board, item: entry)
+            #else
+            Button("Открыть") { board.open(entry) }
+            Button("Создать копию") { board.copyTask(entry) }
+            #endif
+        }
     }
 
     private func timeline(_ days: [Day], _ grouped: [Day: [Entry]]) -> some View {
@@ -337,4 +384,3 @@ struct CalendarWorkspace: View {
         }.frame(height: 1440)
     }
 }
-#endif

@@ -2,11 +2,11 @@
 set -eu
 cd "$(dirname "$0")/.."
 mkdir -p .build/ModuleCache
-model=(Pins/Planner.swift Pins/TaskDetails.swift Pins/Schedule.swift Pins/CalendarModel.swift)
-for suite in Planner Board Schedule Calendar Layout; do
+model=(Pins/Planner.swift Pins/TaskDetails.swift Pins/Schedule.swift Pins/CalendarModel.swift Pins/Organization.swift Pins/TimeModel.swift)
+for suite in Planner Board Schedule Calendar Organization Time Layout; do
   inputs=("${model[@]}")
   case "$suite" in
-    Board) inputs+=(Pins/Board.swift) ;;
+    Board|Organization) inputs+=(Pins/Board.swift) ;;
     Schedule) inputs+=(Pins/LocalReminders.swift) ;;
     Layout) inputs=(Pins/DesktopLayout.swift) ;;
   esac

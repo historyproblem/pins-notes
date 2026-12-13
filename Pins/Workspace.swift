@@ -22,11 +22,17 @@ struct Workspace: View {
 
     private var allPlans: Bool { board.section == .plans && !board.isSearching && board.planDay == nil }
     var body: some View {
-        #if os(macOS)
-        if calendar { CalendarWorkspace(board: board) } else { standard }
-        #else
-        standard
-        #endif
+        if let draft = board.creatingProject {
+            ProjectEditor(board: board, project: draft).id(draft.id)
+        } else if habits {
+            HabitTracker(board: board)
+        } else if board.section == .search || board.section == .filters {
+            Discovery(board: board)
+        } else if let project = board.activeProject {
+            ProjectWorkspace(board: board, project: project).id(project.id)
+        } else {
+            if calendar { CalendarWorkspace(board: board) } else { standard }
+        }
     }
 
     private var standard: some View {
@@ -40,21 +46,12 @@ struct Workspace: View {
                     .foregroundStyle(Palette.accent)
                 Text(board.title).font(.system(size: 23, weight: .semibold)).lineLimit(1)
                 Spacer()
-                if !habits {
-                    Menu {
-                        Toggle("По алфавиту", isOn: $board.byTitle)
-                        if !board.isSearching && board.section != .archive && board.section != .trash {
-                            Toggle("Показывать выполненные", isOn: $board.showDone)
-                        }
-                    } label: { Image(systemName: "line.3.horizontal.decrease") }
-                    .menuStyle(.borderlessButton).fixedSize().help("Порядок и вид списка")
-                }
+                OrderMenu(board: board)
             }
-            .font(.title3).padding(.horizontal, 20).padding(.vertical, 17)
+            .font(.title3).padding(.horizontal, 20).padding(.vertical, 12)
+            if board.section == .plans && !board.isSearching { PlanStrip(board: board) }
             #endif
-            if habits {
-                HabitList(board: board)
-            } else if board.kanban && board.section == .today && !board.isSearching {
+            if board.kanban && board.section == .today && !board.isSearching {
                 kanban
             } else {
                 ScrollViewReader { scroll in
@@ -70,29 +67,24 @@ struct Workspace: View {
                                         .id("draft-" + item.id.uuidString)
                                 }
                                 #endif
-                                if calendar {
-                                    DatePicker("День", selection: $board.date, displayedComponents: .date)
-                                        .datePickerStyle(.graphical).labelsHidden()
-                                        .onChange(of: board.date) { _, _ in board.selected = nil }
-                                    Text(Day(board.date).text).foregroundStyle(Palette.muted).padding(.vertical, 8)
-                                }
                                 if allPlans {
                                     let groups = Dictionary(grouping: board.visible) { $0.day! }
                                     let dates = Set(groups.keys).union((0..<14).map(board.today.adding))
                                     ForEach(dates.sorted(), id: \.self) { day in
-                                        #if os(macOS)
                                         PlanHeading(board: board, day: day)
-                                        #else
-                                        Text(day.text).font(.headline).foregroundStyle(day < board.today ? .orange : Palette.accent)
-                                            .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 14).padding(.leading, 10)
-                                        #endif
                                         rows(groups[day] ?? [])
+                                    }
+                                } else if board.grouping != .none && board.section == .today && !board.isSearching {
+                                    let grouped = Dictionary(grouping: board.visible) { entry in
+                                        board.grouping == .project ? (board.project(entry.project)?.title ?? "Без проекта") :
+                                            ((entry.deadline ?? board.today) < board.today ? "Просрочено" : "Остальные")
+                                    }
+                                    ForEach(grouped.keys.sorted(), id: \.self) { key in
+                                        Text(key).font(.headline).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 44).padding(.vertical, 8)
+                                        rows(grouped[key] ?? [])
                                     }
                                 } else {
                                     rows(board.visible)
-                                }
-                                if calendar && board.visible.isEmpty {
-                                    Text("На этот день задач нет").foregroundStyle(Palette.muted).padding()
                                 }
                             }
                             #if os(macOS)
@@ -144,13 +136,13 @@ struct Workspace: View {
             }
             if board.isSearching || (board.section != .trash && board.section != .archive) {
                 #if os(macOS)
-                TaskBar(board: board, habits: habits)
+                TaskBar(board: board)
                 #else
                 HStack {
                     Button {
-                        if habits { board.modal = .habit } else { board.compose() }
+                        board.compose()
                     } label: {
-                        Label(habits ? "Новая привычка" : "Новая задача", systemImage: "plus")
+                        Label(board.notebook ? "Новая заметка" : "Новая задача", systemImage: "plus")
                             .font(.system(size: 15, weight: .medium)).padding(.horizontal, 15).frame(height: 41)
                             .foregroundStyle(Palette.accent)
                             .background(Palette.field, in: RoundedRectangle(cornerRadius: 9))
@@ -180,25 +172,19 @@ struct Workspace: View {
                     Divider()
                     Button("Открыть в новом окне") { openWindow(id: "planner") }
                     Button("Новая задача") { board.createInList() }
-                    Button("Новый проект") { board.modal = .project }
+                    Button("Новый проект") { board.newProject() }
+                    Button("Новый блокнот") { board.newProject(book: true) }
+                    Button("Новая заметка") { board.composeNote() }
                 } label: {
                     Image(systemName: "ellipsis").frame(width: 28, height: 28)
                 }.menuStyle(.button).buttonStyle(FlatButton()).menuIndicator(.hidden)
                     .foregroundStyle(Palette.muted).padding(.leading, 8).help("Меню раздела")
             }
             Spacer(minLength: 0)
-            if !habits {
-                Menu {
-                    Toggle("По алфавиту", isOn: $board.byTitle)
-                    if !board.isSearching && board.section != .archive && board.section != .trash {
-                        Toggle("Показывать выполненные", isOn: $board.showDone)
-                    }
-                } label: {
-                    Image(systemName: "line.3.horizontal.decrease").font(.system(size: 16))
-                        .frame(width: 28, height: 28)
-                }.menuStyle(.button).buttonStyle(FlatButton()).menuIndicator(.hidden)
-                    .foregroundStyle(Palette.muted).help("Сортировка и вид списка")
+            if board.section == .notes {
+                Button("Новый блокнот") { board.newProject(book: true) }.buttonStyle(.plain).foregroundStyle(Palette.accent)
             }
+            if !habits { OrderMenu(board: board) }
         }.padding(.leading, 12).padding(.trailing, 18).frame(height: 44)
         .overlay(alignment: .topLeading) {
             if board.section == .today && !board.isSearching { TipMarker(.today).offset(x: 11, y: 4) }
@@ -233,6 +219,9 @@ struct Workspace: View {
 
     private func rows(_ entries: [Entry]) -> some View {
         ForEach(entries) { entry in
+            if entry.isNote {
+                ProjectRecord(board: board, entry: entry, card: false)
+            } else {
             #if os(macOS)
             DesktopRow(board: board, item: entry, creating: false)
             #else
@@ -261,40 +250,6 @@ struct Workspace: View {
             .background(board.selected == entry.id ? Palette.selected : .clear)
             Divider()
             #endif
-        }
-    }
-}
-
-struct HabitList: View {
-    @Bindable var board: Board
-    var body: some View {
-        ScrollView {
-            VStack(spacing: 16) {
-                ForEach($board.data.habits) { $habit in
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text(habit.title).font(.headline)
-                        HStack {
-                            ForEach(-6...0, id: \.self) { offset in
-                                let day = Day(Day.calendar.date(byAdding: .day, value: offset, to: board.today.date)!)
-                                let checked = habit.checks.contains(day)
-                                Button { habit.toggle(day) } label: {
-                                    VStack {
-                                        Text(offset == 0 ? "Сег." : String(day.day)).font(.caption)
-                                        Image(systemName: checked ? "checkmark.circle.fill" : "circle")
-                                            .foregroundStyle(checked ? Palette.accent : Palette.muted).font(.title3)
-                                    }.frame(maxWidth: .infinity)
-                                }.buttonStyle(.plain).accessibilityLabel(day.text)
-                                    .accessibilityValue(checked ? "Выполнено" : "Нет отметки")
-                            }
-                        }
-                    }.padding(12)
-                    Divider()
-                }
-            }.padding(.horizontal, 16)
-        }.overlay {
-            if board.data.habits.isEmpty {
-                Text("Добавьте привычку, чтобы отмечать её каждый день")
-                    .multilineTextAlignment(.center).foregroundStyle(Palette.muted).padding()
             }
         }
     }
@@ -334,19 +289,38 @@ struct Inspector: View {
 struct Editor: View {
     @Binding var entry: Entry
     let projects: [Project]
+    let board: Board
     @FocusState private var editingTitle: Bool
     @State private var option: TaskOption?
     @State private var focusNote = 0
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            TextField("Название задачи", text: $entry.title, axis: .vertical)
+            TextField(entry.kindTitle, text: $entry.title, axis: .vertical)
                 .font(.title3.weight(.semibold)).lineLimit(1...3).textFieldStyle(.plain)
                 .focused($editingTitle).onAppear { editingTitle = entry.title.isEmpty }
             Divider()
-            Toggle("Выполнено", isOn: $entry.done)
-            Picker("Проект", selection: $entry.project) {
-                Text("Без проекта").tag(UUID?.none)
-                ForEach(projects) { Text($0.title).tag(Optional($0.id)) }
+            if !entry.isNote { Toggle("Выполнено", isOn: $entry.done) }
+            LabeledContent("Проект") {
+                Picker("", selection: $entry.project) {
+                    Text("Без проекта").tag(UUID?.none)
+                    ForEach(projects.filter { entry.isNote || !$0.isBook }) { Text($0.title).tag(Optional($0.id)) }
+                }.labelsHidden()
+            }
+            if let project = board.project(entry.project), project.lanes != nil {
+                LabeledContent("Секция") {
+                    Picker("", selection: Binding(get: { project.column(for: entry) }, set: { entry.lane = $0 })) {
+                        ForEach(project.columns) { Text($0.title).tag($0.id) }
+                    }.labelsHidden()
+                }
+            }
+            DisclosureGroup("Теги") { TagChooser(board: board, entry: $entry) }
+            if !entry.isNote {
+                LabeledContent("Приоритет") {
+                    Picker("", selection: $entry.priority) {
+                        Text("Нет").tag(nil as Int?)
+                        ForEach(1...3, id: \.self) { Text(String(repeating: "!", count: $0)).tag(Optional($0)) }
+                    }.labelsHidden()
+                }
             }
             Toggle("Указать дату", isOn: Binding(get: { entry.day != nil }, set: { entry.schedule($0 ? Day(.now) : nil) }))
             if entry.day == nil {
@@ -360,13 +334,34 @@ struct Editor: View {
             HStack {
                 Button("Чек-лист") { entry.addCheck() }
                 Button("Время") { option = .start }
-                Button("Срок") { option = .deadline }
-                if entry.successor == nil { Button("Повтор") { option = .series } }
+                if !entry.isNote {
+                    Button("Срок") { option = .deadline }
+                    if entry.successor == nil { Button("Повтор") { option = .series } }
+                }
             }.buttonStyle(.plain).foregroundStyle(Palette.accent)
             .popover(item: $option) { selected in
                 SchedulePanel(entry: $entry, option: selected, today: Day(.now)) { option = nil }
             }
-            TaskContent(entry: $entry, noteRequest: focusNote).frame(minHeight: 240)
+            if let time = entry.time { Text(time.text).foregroundStyle(Palette.accent) }
+            if let deadline = entry.deadline { Text("Срок · " + deadline.text) }
+            if let recurrence = entry.recurrence { Text(recurrence.frequency.rawValue) }
+            TaskContent(entry: $entry, noteRequest: focusNote).frame(height: 340)
+            #if os(iOS)
+            if !entry.isNote && board.data.entries.contains(where: { $0.id == entry.id }) {
+                if let parent = board.data.parent(of: entry) {
+                    Button("К родителю · " + parent.title) { board.commit(); board.open(parent) }
+                        .disabled(entry.trimmedTitle.isEmpty)
+                }
+                ForEach(board.data.children(of: entry.id)) { child in
+                    Button(child.title) { board.commit(); board.open(child) }.disabled(entry.trimmedTitle.isEmpty)
+                }
+                Button("Сохранить и добавить подзадачу") {
+                    let parent = entry
+                    board.commit()
+                    board.composeChild(of: parent)
+                }.disabled(entry.trimmedTitle.isEmpty)
+            }
+            #endif
         }.toggleStyle(.switch)
     }
 }

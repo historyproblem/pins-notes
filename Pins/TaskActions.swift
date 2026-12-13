@@ -62,17 +62,19 @@ struct TaskActions: View {
             Button("Без даты") { update { $0.schedule(nil) } }
             Button("Дата и время…") { board.openOptions(.start, for: item) }
         }
-        Button("Повторять…", systemImage: "repeat") { board.openOptions(.series, for: item) }
-            .disabled(item.successor != nil)
-        Button("Крайний срок…", systemImage: "flag") { board.openOptions(.deadline, for: item) }
-        Menu("Приоритет", systemImage: "exclamationmark.circle") {
-            ForEach([3, 2, 1, 0], id: \.self) { level in
-                Button {
-                    update { $0.priority = level == 0 ? nil : level }
-                } label: {
-                    let name = ["Без приоритета", "Низкий", "Средний", "Высокий"][level]
-                    if (item.priority ?? 0) == level { Label(name, systemImage: "checkmark") }
-                    else { Text(name) }
+        if !item.isNote {
+            Button("Повторять…", systemImage: "repeat") { board.openOptions(.series, for: item) }
+                .disabled(item.successor != nil)
+            Button("Крайний срок…", systemImage: "flag") { board.openOptions(.deadline, for: item) }
+            Menu("Приоритет", systemImage: "exclamationmark.circle") {
+                ForEach([3, 2, 1, 0], id: \.self) { level in
+                    Button {
+                        update { $0.priority = level == 0 ? nil : level }
+                    } label: {
+                        let name = ["Без приоритета", "Низкий", "Средний", "Высокий"][level]
+                        if (item.priority ?? 0) == level { Label(name, systemImage: "checkmark") }
+                        else { Text(name) }
+                    }
                 }
             }
         }
@@ -80,24 +82,26 @@ struct TaskActions: View {
             update { $0.pinned = $0.pinned == true ? nil : true }
         }
         Menu("Перенести в проект", systemImage: "shuffle") {
-            Button("Входящие") { update { $0.moveToInbox() } }
+            if !item.isNote { Button("Входящие") { update { $0.moveToInbox() } } }
             Button("Без проекта") { update { $0.project = nil } }
-            ForEach(board.data.projects) { project in
+            ForEach(board.data.projects.filter { item.isNote || !$0.isBook }) { project in
                 Button(project.title) { update { $0.project = project.id } }
             }
         }
         Divider()
         Button("Добавить пункт чек-листа", systemImage: "checklist") { board.startChecklist(in: item) }
-        Button("Новая подзадача", systemImage: "list.bullet.indent") { board.composeChild(of: item) }
-        if let parent = board.data.parent(of: item) {
-            Button("К родительской задаче", systemImage: "arrow.up.left") { board.open(parent) }
-        }
         Button("Создать копию…", systemImage: "doc.on.doc") { board.copyTask(item) }
-        Button("Помодоро", systemImage: "timer") { board.open(item); board.modal = .timer }
-        Divider()
-        Button(item.done ? "Вернуть в работу" : "Завершить", systemImage: "checkmark.square") {
-            update { $0.done.toggle() }
-            if board.selected == item.id { board.clearSelection() }
+        if !item.isNote {
+            Button("Новая подзадача", systemImage: "list.bullet.indent") { board.composeChild(of: item) }
+            if let parent = board.data.parent(of: item) {
+                Button("К родительской задаче", systemImage: "arrow.up.left") { board.open(parent) }
+            }
+            Button("Помодоро", systemImage: "timer") { board.open(item); board.showTimer(for: item) }
+            Divider()
+            Button(item.done ? "Вернуть в работу" : "Завершить", systemImage: "checkmark.square") {
+                update { $0.done.toggle() }
+                if board.selected == item.id { board.clearSelection() }
+            }
         }
     }
 }

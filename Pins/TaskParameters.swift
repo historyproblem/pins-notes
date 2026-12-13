@@ -57,7 +57,7 @@ struct ProjectButton: View {
     var compact = false
     var header = false
 
-    private var inbox: Bool { entry.project == nil && entry.day == nil && !entry.deferred }
+    private var inbox: Bool { !entry.isNote && entry.project == nil && entry.day == nil && !entry.deferred }
 
     var body: some View {
         TaskPopupButton {
@@ -72,7 +72,7 @@ struct ProjectButton: View {
                                active: inbox || entry.project != nil).frame(maxWidth: 200)
             }
         } popup: { _ in
-            DestinationPicker(projects: board.data.projects, entry: $entry, inbox: inbox)
+            DestinationPicker(projects: board.data.projects.filter { entry.isNote || !$0.isBook }, entry: $entry, inbox: inbox)
         }
         .help("Перенести в проект")
         .accessibilityLabel((header ? "Проект, " : "Куда, ") + board.location(entry))
@@ -94,7 +94,7 @@ private struct DestinationPicker: View {
 
     var body: some View {
         let filtered = projects.filter { matches($0.title) }
-        let showInbox = matches("Входящие")
+        let showInbox = !entry.isNote && matches("Входящие")
         let showUnassigned = matches("Без проекта")
         VStack(spacing: 4) {
             HStack {
@@ -152,7 +152,7 @@ private struct DestinationPicker: View {
     }
 }
 
-private enum Parameter: Int, CaseIterable, Identifiable {
+enum Parameter: Int, CaseIterable, Identifiable {
     case priority = 1, pin = 2, project = 4, date = 8, series = 32, deadline = 16, checks = 64, children = 128
 
     var id: Int { rawValue }
@@ -192,28 +192,54 @@ private enum Parameter: Int, CaseIterable, Identifiable {
         case .children: false
         }
     }
+    static let noteDefaults = project.rawValue | date.rawValue | checks.rawValue
+    var supportsNote: Bool { [.project, .date, .pin, .checks].contains(self) }
+    static func ordered(_ string: String) -> [Parameter] {
+        let order = string.split(separator: ",").compactMap { Int($0) }.compactMap(Parameter.init(rawValue:))
+        return order.count == allCases.count && Set(order).count == allCases.count ? order : allCases
+    }
     static let defaults = priority.rawValue | project.rawValue | date.rawValue | deadline.rawValue | series.rawValue | checks.rawValue | children.rawValue
 }
 
 struct TaskParameters: View {
     let board: Board
     @Binding var entry: Entry
-    @AppStorage("alwaysVisibleTaskParameters") private var always = Parameter.defaults
+    @AppStorage("alwaysVisibleTaskParameters") private var taskBits = Parameter.defaults
+    @AppStorage("noteParameters") private var noteBits = Parameter.noteDefaults
+    @AppStorage("parameterOrder") private var order = ""
+    private var always: Int {
+        get { entry.isNote ? noteBits : taskBits }
+        nonmutating set { if entry.isNote { noteBits = newValue } else { taskBits = newValue } }
+    }
+    private var parameters: [Parameter] { Parameter.ordered(order).filter { !entry.isNote || $0.supportsNote } }
     @AppStorage("hasContentParameters") private var migrated = false
 
     var body: some View {
-        ForEach(Parameter.allCases) { parameter in
+        ForEach(parameters) { parameter in
             if always & parameter.rawValue != 0 || parameter.isSet(on: entry) {
                 control(parameter)
             }
         }
+        if let project = board.project(entry.project), project.lanes != nil {
+            Menu {
+                ForEach(project.columns) { lane in Button(lane.title) { entry.lane = lane.id } }
+            } label: {
+                ParameterLabel(symbol: "rectangle.split.3x1", title: project.columns.first { $0.id == project.column(for: entry) }?.title ?? "Секция")
+            }.menuIndicator(.hidden).menuStyle(.button).buttonStyle(FlatButton())
+        }
+        TaskPopupButton {
+            ParameterLabel(symbol: "tag", title: entry.tags.sorted().joined(separator: " "), active: !entry.tags.isEmpty)
+                .frame(maxWidth: 165, alignment: .leading).fixedSize(horizontal: entry.tags.isEmpty, vertical: false)
+        } popup: { _ in
+            TagChooser(board: board, entry: $entry)
+        }.accessibilityLabel("Теги записи")
         TaskPopupButton {
             Image(systemName: "plus").font(.system(size: 14)).foregroundStyle(Palette.muted)
                 .frame(width: 28, height: 28)
         } popup: { shown in
             VStack(alignment: .leading, spacing: 6) {
                 Text("Показывать всегда").font(.headline).padding(.bottom, 4)
-                ForEach(Parameter.allCases) { parameter in
+                ForEach(parameters) { parameter in
                     Toggle(isOn: Binding(get: { always & parameter.rawValue != 0 }, set: { value in
                         if value { always |= parameter.rawValue }
                         else { always &= ~parameter.rawValue }
@@ -225,14 +251,14 @@ struct TaskParameters: View {
                 Divider()
                 Text("Остальные параметры видны, когда заполнены.")
                     .font(.caption).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
-                Button("Вернуть исходный набор") { always = Parameter.defaults }
+                Button("Вернуть исходный набор") { always = entry.isNote ? Parameter.noteDefaults : Parameter.defaults }
                     .buttonStyle(.plain).foregroundStyle(Palette.accent)
             }.padding(14).frame(width: 262)
                 .onExitCommand { shown.wrappedValue = false }
         }
         .onAppear {
             if !migrated {
-                always |= Parameter.series.rawValue | Parameter.checks.rawValue | Parameter.children.rawValue
+                taskBits |= Parameter.series.rawValue | Parameter.checks.rawValue | Parameter.children.rawValue
                 migrated = true
             }
         }

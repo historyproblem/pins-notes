@@ -68,7 +68,7 @@ struct SchedulePanel: View {
                     if mode == .series { series } else { calendar }
                     if mode != .deadline {
                         times
-                        if entry.successor == nil {
+                        if entry.successor == nil && !entry.isNote {
                             Button {
                                 mode = mode == .series ? .start : .series
                                 if mode == .series { repeating = true }
@@ -79,7 +79,10 @@ struct SchedulePanel: View {
                     }
                     if let error { Text(error).font(.caption).foregroundStyle(.orange) }
                 }.padding(.vertical, 12).padding(.horizontal, 2)
-            }.frame(maxHeight: mode == .deadline ? 305 : 388)
+            }
+            #if os(macOS)
+            .frame(maxHeight: mode == .deadline ? 305 : 388)
+            #endif
             Divider()
             HStack(spacing: 8) {
                 if mode == .series {
@@ -100,13 +103,19 @@ struct SchedulePanel: View {
             }.padding(.top, 10)
         }
         .font(.system(size: 13)).foregroundStyle(.white).buttonStyle(.plain)
-        .padding(15).frame(width: 334).background(Palette.sidebar)
+        .padding(15)
+        #if os(macOS)
+        .frame(width: 334)
+        #else
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .presentationDetents([.large])
+        #endif
+        .background(Palette.sidebar)
         .environment(\.locale, Locale(identifier: "ru_RU"))
         .onChange(of: selected) { old, new in
             if mode == .start && rule.weekdays == [Day(old).weekday] { rule.weekdays = [Day(new).weekday] }
         }
         .task { permission = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus }
-        .presentationCompactAdaptation(.popover)
         #if os(macOS)
         .onExitCommand(perform: dismiss)
         #endif
