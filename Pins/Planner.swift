@@ -75,6 +75,17 @@ struct Entry: Identifiable, Codable, Equatable {
     var deleted = false
     // Older files only have a date. A missing flag means normal scheduling.
     var someday: Bool?
+    var createdAt: Date?
+    var modifiedAt: Date?
+    var priority: Int?
+    var deadline: Day?
+
+    var trimmedTitle: String { title.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    mutating func schedule(_ date: Day?, deferred: Bool = false) {
+        day = date
+        someday = date == nil && deferred ? true : nil
+    }
 
     var deferred: Bool { day == nil && someday == true }
 }
@@ -125,10 +136,14 @@ struct Planner: Codable {
         }
     }
 
-    mutating func save(_ item: Entry) {
+    mutating func save(_ value: Entry, now: Date = .now) {
+        var item = value
+        item.modifiedAt = now
         if let index = entries.firstIndex(where: { $0.id == item.id }) {
+            item.createdAt = entries[index].createdAt
             entries[index] = item
         } else {
+            item.createdAt = now
             entries.insert(item, at: 0)
         }
     }

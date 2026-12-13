@@ -36,97 +36,101 @@ struct Workspace: View {
             } else if board.kanban && board.section == .today && !board.isSearching {
                 kanban
             } else {
-                ScrollView {
-                    LazyVStack(spacing: 4) {
-                        if calendar {
-                            DatePicker("День", selection: $board.date, displayedComponents: .date)
-                                .datePickerStyle(.graphical).labelsHidden()
-                                .onChange(of: board.date) { _, _ in board.selected = nil }
-                            Text(Day(board.date).text).foregroundStyle(Palette.muted).padding(.vertical, 8)
-                        }
-                        if board.section == .plans && !board.isSearching {
-                            let groups = Dictionary(grouping: board.visible) { $0.day! }
-                            ForEach(groups.keys.sorted(), id: \.self) { day in
-                                Text(day.text).font(.headline).foregroundStyle(day < board.today ? .orange : Palette.accent)
-                                    .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 14).padding(.leading, 10)
-                                rows(groups[day] ?? [])
-                            }
-                        } else {
-                            rows(board.visible)
-                        }
-                        if calendar && board.visible.isEmpty {
-                            Text("На этот день задач нет").foregroundStyle(Palette.muted).padding()
-                        }
-                    }.padding(.horizontal, 10)
-                }
-                .overlay {
-                    if board.visible.isEmpty && !calendar {
-                        #if os(macOS)
-                        GeometryReader { geometry in
-                            VStack(spacing: 10) {
-                                Text(board.isSearching ? "Ничего не найдено" : "Тут пока ничего нет")
-                                    .font(.system(size: 16, weight: .light)).tracking(0.08)
-                                if board.isSearching {
-                                    Text("Попробуйте другое название или слово из заметки")
-                                } else if board.section != .trash && board.section != .archive {
-                                    Text("Нажмите CMD+N или SPACE для создания новой задачи").tracking(-0.35)
+                ScrollViewReader { scroll in
+                    GeometryReader { area in
+                        ScrollView {
+                            LazyVStack(spacing: 0) {
+                                #if os(macOS)
+                                if let item = board.inline {
+                                    DesktopRow(board: board, item: item, creating: true)
+                                        .id("draft-" + item.id.uuidString)
+                                }
+                                #endif
+                                if calendar {
+                                    DatePicker("День", selection: $board.date, displayedComponents: .date)
+                                        .datePickerStyle(.graphical).labelsHidden()
+                                        .onChange(of: board.date) { _, _ in board.selected = nil }
+                                    Text(Day(board.date).text).foregroundStyle(Palette.muted).padding(.vertical, 8)
+                                }
+                                if board.section == .plans && !board.isSearching {
+                                    let groups = Dictionary(grouping: board.visible) { $0.day! }
+                                    ForEach(groups.keys.sorted(), id: \.self) { day in
+                                        Text(day.text).font(.headline).foregroundStyle(day < board.today ? .orange : Palette.accent)
+                                            .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 14).padding(.leading, 10)
+                                        rows(groups[day] ?? [])
+                                    }
+                                } else {
+                                    rows(board.visible)
+                                }
+                                if calendar && board.visible.isEmpty {
+                                    Text("На этот день задач нет").foregroundStyle(Palette.muted).padding()
                                 }
                             }
-                            .font(.system(size: 12, weight: .light)).foregroundStyle(Palette.muted)
-                            .multilineTextAlignment(.center).frame(width: geometry.size.width - 24)
-                            .position(x: geometry.size.width / 2,
-                                      y: DesktopLayout.emptyListCenter(height: geometry.size.height, today: board.section == .today))
-                        }.allowsHitTesting(false)
-                        #else
-                        VStack(spacing: 10) {
-                            Text(emptyTitle).font(.system(size: 17, weight: .medium))
-                            if board.isSearching {
-                                Text("Попробуйте другое название или слово из заметки")
-                            } else if board.section != .archive && board.section != .trash {
-                                Text("Нажмите «Новая задача» внизу")
+                            #if os(macOS)
+                            .padding(.top, 6)
+                            .frame(maxWidth: .infinity, minHeight: area.size.height, alignment: .top)
+                            .background {
+                                Color.clear.contentShape(Rectangle()).onTapGesture { board.clearSelection() }
                             }
-                        }.multilineTextAlignment(.center).padding().foregroundStyle(Palette.muted)
-                        #endif
+                            #else
+                            .padding(.horizontal, 10)
+                            #endif
+                        }
+                    }
+                    .onChange(of: board.inline?.id) { _, id in
+                        if let id { scroll.scrollTo("draft-" + id.uuidString, anchor: .top) }
+                    }
+                    .overlay {
+                        if board.inline == nil && board.visible.isEmpty && !calendar {
+                            #if os(macOS)
+                            GeometryReader { geometry in
+                                VStack(spacing: 10) {
+                                    Text(board.isSearching ? "Ничего не найдено" : "Тут пока ничего нет")
+                                        .font(.system(size: 16, weight: .light)).tracking(0.08)
+                                    if board.isSearching {
+                                        Text("Попробуйте другое название или слово из заметки")
+                                    } else if board.section != .trash && board.section != .archive {
+                                        Text("Нажмите CMD+N или SPACE для создания новой задачи").tracking(-0.35)
+                                    }
+                                }
+                                .font(.system(size: 12, weight: .light)).foregroundStyle(Palette.muted)
+                                .multilineTextAlignment(.center).frame(width: geometry.size.width - 24)
+                                .position(x: geometry.size.width / 2,
+                                          y: DesktopLayout.emptyListCenter(height: geometry.size.height, today: board.section == .today))
+                            }.allowsHitTesting(false)
+                            #else
+                            VStack(spacing: 10) {
+                                Text(emptyTitle).font(.system(size: 17, weight: .medium))
+                                if board.isSearching {
+                                    Text("Попробуйте другое название или слово из заметки")
+                                } else if board.section != .archive && board.section != .trash {
+                                    Text("Нажмите «Новая задача» внизу")
+                                }
+                            }.multilineTextAlignment(.center).padding().foregroundStyle(Palette.muted)
+                            #endif
+                        }
                     }
                 }
             }
             if board.isSearching || (board.section != .trash && board.section != .archive) {
+                #if os(macOS)
+                TaskBar(board: board, habits: habits)
+                #else
                 HStack {
                     Button {
                         if habits { board.modal = .habit } else { board.compose() }
                     } label: {
-                        #if os(macOS)
-                        HStack(spacing: 7) {
-                            Image(systemName: "plus").font(.system(size: 13))
-                            Text(habits ? "Новая привычка" : "Новая задача")
-                        }
-                        .font(.system(size: 12)).tracking(-0.1).padding(.horizontal, 10).frame(height: 32)
-                        .foregroundStyle(Palette.accent)
-                        .background(Palette.action, in: RoundedRectangle(cornerRadius: 4))
-                        #else
                         Label(habits ? "Новая привычка" : "Новая задача", systemImage: "plus")
                             .font(.system(size: 15, weight: .medium)).padding(.horizontal, 15).frame(height: 41)
                             .foregroundStyle(Palette.accent)
                             .background(Palette.field, in: RoundedRectangle(cornerRadius: 9))
-                        #endif
-                    }
-                    .buttonStyle(.plain)
-                    #if os(macOS)
-                    .keyboardShortcut(.space, modifiers: [])
-                    #endif
+                    }.buttonStyle(.plain)
                 }
-                #if os(macOS)
-                .padding(8).background(Palette.sidebar.opacity(0.76), in: RoundedRectangle(cornerRadius: 8))
-                .overlay(alignment: .topLeading) {
-                    if !habits { TipMarker(.create).offset(x: -5, y: 8) }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 16)
-                .padding(.bottom, board.section == .unassigned ? 20 : 8)
-                #else
                 .padding(16)
                 #endif
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onChange(of: board.kanban) { _, _ in board.clearSelection() }
     }
 
     #if os(macOS)
@@ -145,7 +149,7 @@ struct Workspace: View {
                     }.pickerStyle(.inline)
                     Divider()
                     Button("Открыть в новом окне") { openWindow(id: "planner") }
-                    Button("Новая задача") { board.compose() }
+                    Button("Новая задача") { board.createInList() }
                     Button("Новый проект") { board.modal = .project }
                 } label: {
                     Image(systemName: "ellipsis").frame(width: 28, height: 28)
@@ -199,6 +203,9 @@ struct Workspace: View {
 
     private func rows(_ entries: [Entry]) -> some View {
         ForEach(entries) { entry in
+            #if os(macOS)
+            DesktopRow(board: board, item: entry, creating: false)
+            #else
             HStack(spacing: 10) {
                 icon(entry.deleted ? "arrow.uturn.backward" : entry.done ? "checkmark.circle.fill" : "circle",
                      entry.deleted ? "Восстановить" : entry.done ? "Вернуть в работу" : "Завершить") {
@@ -219,18 +226,11 @@ struct Workspace: View {
                         }.font(.caption).foregroundStyle(Palette.muted).lineLimit(1)
                     }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                 }.buttonStyle(.plain)
-                if !entry.deleted {
-                    icon("trash", "В корзину") {
-                        var updated = entry
-                        updated.deleted = true
-                        board.data.save(updated)
-                        if board.selected == entry.id { board.selected = nil }
-                    }.foregroundStyle(Palette.muted)
-                }
             }
             .padding(10)
             .background(board.selected == entry.id ? Palette.selected : .clear)
             Divider()
+            #endif
         }
     }
 }
@@ -275,39 +275,37 @@ struct Inspector: View {
     @Bindable var board: Board
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Spacer()
-                tool("xmark", "Свернуть панель задачи") {
-                    if board.planning { board.planning = false } else { board.showDetail = false }
-                }
-            }.padding(.trailing, 8).frame(height: 44)
-            if board.planning {
-                DatePicker("День", selection: $board.date, displayedComponents: .date)
-                    .datePickerStyle(.graphical).labelsHidden()
-                Text(Day(board.date).text).padding().foregroundStyle(Palette.muted)
-                ScrollView {
-                    ForEach(board.items(.calendar)) { entry in
-                        Button(entry.title) { board.open(entry) }.buttonStyle(.plain).padding(6)
-                    }
-                }
-                Button("Открыть день") { board.planning = false; board.go(.calendar) }.padding()
-            } else if let id = board.selected, let item = board.data.entries.first(where: { $0.id == id }) {
-                Editor(entry: Binding(get: {
-                    board.data.entries.first { $0.id == id } ?? item
-                }, set: {
-                    if !$0.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { board.data.save($0) }
-                }), projects: board.data.projects)
-                .id(id).disabled(item.deleted).padding(.horizontal, 18)
+            if !board.planning, let item = board.current {
+                TaskInspector(board: board, entry: board.binding(for: item))
+                    .id(item.id)
             } else {
-                GeometryReader { geometry in
-                    VStack(spacing: 10) {
-                        Text("Выберите задачу").font(.system(size: 16, weight: .light)).tracking(0.06)
-                        Text("Кликните по задаче: заметка и другие параметры появятся в этом блоке.")
-                            .font(.system(size: 12, weight: .light)).tracking(-0.33).multilineTextAlignment(.center).lineSpacing(2)
+                HStack {
+                    Spacer()
+                    tool("xmark", "Свернуть панель задачи") {
+                        if board.planning { board.planning = false } else { board.showDetail = false }
                     }
-                    .foregroundStyle(Palette.muted)
-                    .frame(width: geometry.size.width - 64)
-                    .position(x: geometry.size.width / 2, y: geometry.size.height * 0.25 - 10)
+                }.padding(.trailing, 8).frame(height: 44)
+                if board.planning {
+                    DatePicker("День", selection: $board.date, displayedComponents: .date)
+                        .datePickerStyle(.graphical).labelsHidden()
+                    Text(Day(board.date).text).padding().foregroundStyle(Palette.muted)
+                    ScrollView {
+                        ForEach(board.items(.calendar)) { entry in
+                            Button(entry.title) { board.open(entry) }.buttonStyle(.plain).padding(6)
+                        }
+                    }
+                    Button("Открыть день") { board.planning = false; board.go(.calendar) }.padding()
+                } else {
+                    GeometryReader { geometry in
+                        VStack(spacing: 10) {
+                            Text("Выберите задачу").font(.system(size: 16, weight: .light)).tracking(0.06)
+                            Text("Кликните по задаче: заметка и другие параметры появятся в этом блоке.")
+                                .font(.system(size: 12, weight: .light)).tracking(-0.33).multilineTextAlignment(.center).lineSpacing(2)
+                        }
+                        .foregroundStyle(Palette.muted)
+                        .frame(width: geometry.size.width - 64)
+                        .position(x: geometry.size.width / 2, y: geometry.size.height * 0.25 - 10)
+                    }
                 }
             }
         }

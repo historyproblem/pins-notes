@@ -20,7 +20,7 @@ struct PinsApp: App {
         .windowStyle(.hiddenTitleBar)
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button("Новая задача") { activeBoard?.compose() }.keyboardShortcut("n")
+                Button("Новая задача") { activeBoard?.createInList() }.keyboardShortcut("n")
                     .disabled(activeBoard == nil || activeBoard?.modal != nil || library.blocked)
                 Button("Новый проект") { activeBoard?.modal = .project }.keyboardShortcut("n", modifiers: [.command, .shift])
                     .disabled(activeBoard == nil || activeBoard?.modal != nil || library.blocked)
@@ -72,128 +72,6 @@ extension Color {
     }
 }
 
-enum Panel: String, Identifiable {
-    case task, project, habit, timer, settings, notifications, menu, calendar
-    var id: Self { self }
-}
-
-@Observable
-final class Library {
-    private let url: URL
-    private(set) var blocked = false
-    var issue: String?
-    var data: Planner {
-        didSet {
-            guard !blocked else { return }
-            do { try data.write(to: url) }
-            catch { issue = "Не удалось сохранить изменения. " + error.localizedDescription }
-        }
-    }
-    init() {
-        url = URL.applicationSupportDirectory.appending(path: "com.historyproblem.pinsnotes/planner.json")
-        do { data = try Planner.load(from: url) }
-        catch {
-            data = Planner()
-            blocked = true
-            issue = "Не удалось открыть данные. Запись заблокирована для защиты файла. " + error.localizedDescription
-        }
-    }
-
-}
-
-@Observable
-final class Board {
-    let library: Library
-    var data: Planner {
-        get { library.data }
-        set { library.data = newValue }
-    }
-    init(library: Library) { self.library = library }
-
-    var section = SectionID.today
-    var selected: UUID?
-    var query = ""
-    var showDetail = true
-    var showSidebar = true
-    var showDone = false
-    var byTitle = false
-    var date = Date()
-    var today = Day(.now)
-    var modal: Panel?
-    var draft = Entry(title: "")
-    var timerEnd: Date?
-
-    var focusProject: UUID?
-    var extended = true
-    var kanban = false
-    var planning = false
-    var dictation = false
-
-    var isSearching: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-    var title: String {
-        if isSearching { return "Поиск" }
-        if case let .project(id) = section { return project(id)?.title ?? section.label }
-        return section.label
-    }
-    func project(_ id: UUID?) -> Project? { data.projects.first { $0.id == id } }
-    func items(_ section: SectionID) -> [Entry] {
-        data.list(section, today: today, selected: Day(date))
-    }
-    var visible: [Entry] {
-        let rows = data.list(section, today: today, selected: Day(date), search: query, showDone: showDone)
-        return byTitle ? rows.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending } : rows
-    }
-    var overdue: [Entry] {
-        items(.plans).filter { ($0.day ?? today) < today }
-    }
-    func go(_ destination: SectionID) {
-        query = ""
-        selected = nil
-        section = destination
-        if case .project(let id) = destination, focusProject != nil { focusProject = id }
-        modal = nil
-    }
-    func compose() {
-        dictation = false
-        draft = Entry(title: "")
-        if !isSearching {
-            switch section {
-            case .today, .unassigned: draft.day = today
-            case .someday: draft.someday = true
-            case .calendar: draft.day = Day(date)
-            case .plans: draft.day = today
-            case .project(let id): draft.project = id
-            default: break
-            }
-        }
-        modal = .task
-    }
-    func open(_ entry: Entry) {
-        selected = entry.id
-        #if os(iOS)
-        draft = entry
-        modal = .task
-        #else
-        showDetail = true
-        planning = false
-        #endif
-    }
-    func commit() {
-        draft.title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !draft.title.isEmpty else { return }
-        data.save(draft)
-        modal = nil
-        if !visible.contains(where: { $0.id == draft.id }) {
-            if draft.done { go(.archive) }
-            else if draft.deferred { go(.someday) }
-            else if let project = draft.project { go(.project(project)) }
-            else if let day = draft.day { date = day.date; go(day == today ? .today : .calendar) }
-            else { go(.inbox) }
-        }
-        selected = draft.id
-    }
-}
-
 struct Home: View {
     @Bindable var board: Board
     @Environment(\.scenePhase) private var phase
@@ -223,7 +101,12 @@ struct Home: View {
         } message: { Text(board.library.issue ?? "") }
         .onChange(of: phase) { _, _ in board.today = Day(.now) }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in board.today = Day(.now) }
-        .onChange(of: board.query) { _, _ in board.selected = nil }
+        .onDisappear { board.finishInline() }
+        #if os(macOS)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+            board.finishInline()
+        }
+        #endif
     }
 
     #if os(iOS)

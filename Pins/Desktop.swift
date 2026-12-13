@@ -8,9 +8,9 @@ struct Desktop: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            if board.showSidebar { Sidebar(board: board).frame(width: 250) }
+            if board.showSidebar && !board.expanded { Sidebar(board: board).frame(width: 250) }
             VStack(spacing: 0) {
-                DesktopToolbar(board: board)
+                if !board.expanded { DesktopToolbar(board: board) }
                 Color.white.opacity(0.05).frame(height: 1)
                 GeometryReader { area in
                     let split = board.planning || (board.showDetail && (board.section != .habits || board.isSearching))
@@ -20,14 +20,14 @@ struct Desktop: View {
                     let resting = DesktopLayout.inspector(preferredWidth, available: width)
                     let right = DesktopLayout.inspector(resting - drag, available: width)
                     HStack(spacing: 0) {
-                        Workspace(board: board)
+                        if !board.expanded { Workspace(board: board) }
                         if split {
                             Palette.divider.frame(width: 1)
-                            Inspector(board: board).frame(width: right - 1)
+                            Inspector(board: board).frame(width: board.expanded ? width - 1 : right - 1)
                         }
                     }
                     .overlay(alignment: .trailing) {
-                        if split {
+                        if split && !board.expanded {
                             Color.clear.frame(width: 8).contentShape(Rectangle())
                                 .onHover { inside in
                                     if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
@@ -183,7 +183,7 @@ struct DesktopToolbar: View {
                 tool("sidebar.left", "Показать меню") { board.showSidebar = true }.padding(.leading, 80)
             }
             Spacer(minLength: 0)
-            tool("plus", "Новая задача (⌘N)") { board.compose() }
+            tool("plus", "Новая задача в отдельном окне") { board.compose() }
             Button {
                 board.compose()
                 board.dictation = true
@@ -194,10 +194,11 @@ struct DesktopToolbar: View {
             }.buttonStyle(FlatButton()).help("Голосовой ввод").accessibilityLabel("Голосовой ввод")
             search
             tool("rectangle.split.2x1", "Режим отображения") {
+                board.finishInline()
                 board.planning = false
                 board.showDetail.toggle()
             }
-            tool("calendar", "Календарь планирования", selected: board.planning) { board.planning.toggle() }
+            tool("calendar", "Календарь планирования", selected: board.planning) { board.finishInline(); board.planning.toggle() }
             tool("timer", "Помодоро", selected: board.timerEnd != nil) { board.modal = .timer }
             tool("bell", "Уведомления") {
                 board.modal = .notifications
